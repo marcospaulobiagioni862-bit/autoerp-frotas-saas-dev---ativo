@@ -102,6 +102,11 @@ export class DriverAuthorityIntegrationRunner {
         emergencyContactRelationship: 'Irmã',
         emergencyContactPhone: '11988887777',
       },
+      // PH-059 (2026-10-26) passou a exigir consentimento explicito do titular
+      // para gravar dados de saude. Este payload tem campos de saude, logo sem
+      // esta linha a criacao e recusada com 400 LGPD_CONSENT_REQUIRED — era o
+      // que mantinha o integration-fleet vermelho desde 2026-10-29.
+      lgpdConsent: true,
     };
 
     try {
@@ -155,6 +160,18 @@ export class DriverAuthorityIntegrationRunner {
         }, adminA);
         assert(response.status === 400, `invalid ${invalid.label} expected 400, got ${response.status}`);
       }
+
+      // Sem o consentimento, dados de saude nao podem ser gravados. Nenhum
+      // runner cobria isto, e foi por isso que a exigencia entrou sem ninguem
+      // notar que este teste passou a criar motorista fora da regra.
+      const { lgpdConsent: _semConsentimento, ...semConsentimento } = baseDriver;
+      response = await request('/api/drivers', {
+        method: 'POST',
+        body: JSON.stringify({ ...semConsentimento, cpf: '11144477735', email: 'sem-consentimento@example.test' }),
+      }, adminA);
+      assert(response.status === 400, `health data without LGPD consent expected 400, got ${response.status}`);
+      const consentPayload = await json(response);
+      assert(consentPayload?.code === 'LGPD_CONSENT_REQUIRED', 'refusal must identify the missing LGPD consent');
 
       response = await request('/api/drivers', {
         method: 'POST',
