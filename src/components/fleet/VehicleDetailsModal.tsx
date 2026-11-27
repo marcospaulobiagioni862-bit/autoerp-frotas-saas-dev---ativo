@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { confirmDiscardUnsavedChanges } from '../../app/unsavedChangesAuthority';
 import { requestGuardedClose } from '../../app/unsavedChangesAuthority';
 import React, { useEffect, useState } from 'react';
@@ -54,7 +55,7 @@ export const VehicleDetailsModal:React.FC<VehicleDetailsModalProps>=({isOpen,onC
  const[activeTab,setActiveTab]=useState<'overview'|'driver'|'km'|'maintenance'|'tickets'|'inspections'|'documents'|'files'|'financial'|'history'|'taxes'>('overview');
  const[maintenanceFrom,setMaintenanceFrom]=useState(''),[maintenanceTo,setMaintenanceTo]=useState(''),[maintenanceStatus,setMaintenanceStatus]=useState('ALL'),[maintenanceType,setMaintenanceType]=useState('ALL');
  useEffect(()=>{if(isOpen&&vehicleId)void loadData();},[isOpen,vehicleId]);
- const loadData=async()=>{if(!vehicleId)return;setLoading(true);setError(null);try{const aggregated=await VehicleClient.getDetailsSummary(vehicleId);setSummary(aggregated);setOwnershipHistory(aggregated.ownershipHistory||[]);}catch(err:any){console.error('Erro ao carregar detalhes do veículo:',err);try{const[vehicle,kmRecords,ownHist]=await Promise.all([VehicleClient.get(vehicleId),VehicleClient.listKm(vehicleId),VehicleClient.listOwnershipHistory(vehicleId).catch(()=>[])]);setSummary(await new VehicleLegacyDetailsBridge().compose(vehicle,kmRecords));setOwnershipHistory(ownHist);}catch(fallbackErr:any){setError(err?.message||'Erro ao carregar dados do veículo');}}finally{setLoading(false);}};
+ const loadData=async()=>{if(!vehicleId)return;setLoading(true);setError(null);try{const aggregated=await VehicleClient.getDetailsSummary(vehicleId);setSummary(aggregated);setOwnershipHistory(aggregated.ownershipHistory||[]);}catch(err:any){console.error('Erro ao carregar detalhes do veículo:',err);try{const[vehicle,kmRecords,ownHist]=await Promise.all([VehicleClient.get(vehicleId),VehicleClient.listKm(vehicleId),VehicleClient.listOwnershipHistory(vehicleId).catch(()=>[])]);setSummary(await new VehicleLegacyDetailsBridge().compose(vehicle,kmRecords));setOwnershipHistory(ownHist);}catch(fallbackErr:any){setError(messageForUser(err, 'Erro ao carregar dados do veículo'));}}finally{setLoading(false);}};
  const filteredMaintenanceHistory=(summary?.maintenances||[]).filter((m:any)=>{
  const date=String(m.startDate||'').slice(0,10);
  if(maintenanceFrom&&date<maintenanceFrom)return false;

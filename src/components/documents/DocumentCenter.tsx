@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -260,7 +261,7 @@ export function DocumentCenter({
 
       setRelations({ vehicleByAttachment, driverByAttachment, contractByAttachment, contextByAttachment });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Erro ao carregar a Central de Documentos.');
+      setError(messageForUser(err, 'Erro ao carregar a Central de Documentos.'));
     } finally {
       setLoading(false);
     }

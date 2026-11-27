@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { FinancialTransaction } from '../types/entities';
 import {
   FinanceSettlementClient,
@@ -37,9 +38,10 @@ export function createReversalIdempotencyKey(): string {
 }
 
 export class FinanceTransactionApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceTransactionApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -94,13 +96,14 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Transaction API request failed (${response.status})`;
+    let exibivel = false;
     try {
       const payload = asRecord(await response.json());
-      if (typeof payload.error === 'string' && payload.error) message = payload.error;
+      if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed. Never fall back to browser persistence.
     }
-    throw new FinanceTransactionApiError(response.status, message);
+    throw new FinanceTransactionApiError(response.status, message, exibivel);
   }
   return await response.json();
 }

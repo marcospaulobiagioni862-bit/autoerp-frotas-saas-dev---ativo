@@ -1,3 +1,4 @@
+import { ErroDeNegocio, messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Download, Edit3, FilePlus2, FileText, Save, Upload } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -51,7 +52,7 @@ async function sourceAttachment(templateId: string): Promise<FileAttachment> {
  item.documentType === 'CONTRACT_TEMPLATE_SOURCE' &&
  item.contentState === 'AVAILABLE'
  );
- if (!source) throw new Error('Arquivo deste contrato salvo não foi encontrado.');
+ if (!source) throw new ErroDeNegocio('O arquivo deste contrato não foi encontrado.');
  return source;
 }
 
@@ -99,7 +100,7 @@ export const ContractTemplateManagementModal: React.FC<ContractTemplateManagemen
  });
  setTemplates(list);
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Erro ao carregar contratos salvos.');
+ setError(messageForUser(caught, 'Erro ao carregar contratos salvos.'));
  }
  };
 
@@ -255,7 +256,7 @@ export const ContractTemplateManagementModal: React.FC<ContractTemplateManagemen
  } catch (caught) {
  if (fileCandidate) await ContractTemplateClient.archive(fileCandidate.id).catch(() => undefined);
  if (uploadedApprovedSource) await AttachmentClient.archive(uploadedApprovedSource.id).catch(() => undefined);
- setError(caught instanceof Error ? caught.message : 'Erro ao salvar contrato.');
+ setError(messageForUser(caught, 'Erro ao salvar contrato.'));
  } finally {
  setLoading(false);
  }
@@ -270,7 +271,7 @@ export const ContractTemplateManagementModal: React.FC<ContractTemplateManagemen
  setSuccess(`${savedContractLabel(item)} arquivado. A numeração não será reutilizada.`);
  await load();
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Erro ao arquivar contrato.');
+ setError(messageForUser(caught, 'Erro ao arquivar contrato.'));
  } finally {
  setLoading(false);
  }
@@ -292,7 +293,7 @@ export const ContractTemplateManagementModal: React.FC<ContractTemplateManagemen
  }
  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Erro ao abrir arquivo do contrato.');
+ setError(messageForUser(caught, 'Erro ao abrir arquivo do contrato.'));
  }
  };
 

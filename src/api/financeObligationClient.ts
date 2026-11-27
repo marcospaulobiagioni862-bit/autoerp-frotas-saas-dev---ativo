@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { AccountPayable, AccountReceivable } from '../types/entities';
 
 export interface CreateReceivableRequest {
@@ -23,9 +24,10 @@ export interface CreatePayableRequest extends CreateReceivableRequest {
 }
 
 export class FinanceObligationApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceObligationApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -92,13 +94,14 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Finance API request failed (${response.status})`;
+    let exibivel = false;
     try {
       const payload = asRecord(await response.json());
-      if (typeof payload.error === 'string' && payload.error) message = payload.error;
+      if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed; no local fallback.
     }
-    throw new FinanceObligationApiError(response.status, message);
+    throw new FinanceObligationApiError(response.status, message, exibivel);
   }
   return await response.json();
 }

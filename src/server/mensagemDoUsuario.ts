@@ -1,0 +1,193 @@
+/**
+ * PH-138 — catalogo das mensagens de erro que o usuario pode ler na tela.
+ *
+ * POR QUE UM CATALOGO, E NAO UMA HEURISTICA
+ * O campo `error` das respostas da API carrega duas coisas misturadas: texto
+ * pensado para o usuario ("Auto de infracao ja cadastrado") e rotulo interno de
+ * categoria ou de validacao de schema ("Vehicle conflict", "Invalid driver
+ * request"). Em 2026-11-18 o inventario media 442 pontos `res.status().json({
+ * error })` em src/server, com 214 mensagens distintas, e NAO existe nada na
+ * resposta que separe os dois casos: "Vehicle conflict" e "Auto de infracao ja
+ * cadastrado" sao ambos 409 com campo `error`.
+ *
+ * Por isso o cliente nao tem como decidir. A primeira tentativa deste card
+ * classificava por expressao regular sobre o texto (procurar palavra inglesa,
+ * procurar palavra portuguesa) e foi medida contra o inventario real: 18 falsos
+ * negativos e 6 falsos positivos. Entre os falsos negativos estavam "Senha atual
+ * incorreta" e "Auto de infracao ja cadastrado", ou seja, o usuario deixava de
+ * saber que a senha estava errada. Mensagem de negocio engolida e pior que
+ * mensagem tecnica exibida.
+ *
+ * Quem sabe se a mensagem e para o usuario e quem a escreveu, no servidor. Este
+ * arquivo e essa declaracao, explicita e auditavel. O default e nao exibir: a
+ * mensagem que nao esta aqui nunca chega a tela, e o componente mostra o texto
+ * de fallback que ele ja tem escrito.
+ *
+ * COMO ACRESCENTAR UMA MENSAGEM
+ * Escreveu uma mensagem nova que o usuario precisa ler? Acrescente a string
+ * exata aqui. Se nao acrescentar, o usuario vai ver o fallback do componente, o
+ * que e seguro mas generico. Mensagem interna (validacao de schema, rotulo de
+ * categoria, falha de transporte, erro 500) NAO entra: ela vai para o
+ * console.error pelo helper do cliente, onde o suporte consegue ler.
+ *
+ * CRITERIO DE INCLUSAO, nesta ordem:
+ *   1. o usuario entende a frase sem conhecer o codigo;
+ *   2. ela diz o que aconteceu com os dados dele, nao com a requisicao;
+ *   3. ele pode fazer algo a respeito, ou pelo menos para de repetir a acao.
+ * Eco de validacao de schema reprova no criterio 2, mesmo escrito em portugues:
+ * "Solicitacao de multa invalida" fala da requisicao, nao da multa. Esse caso
+ * fica fora de proposito, e esta listado no fim do arquivo.
+ *
+ * O teste src/server/__tests__/mensagemDoUsuarioCatalogo.ts falha se alguma
+ * string daqui deixar de existir em src/server. Sem ele, reescrever a redacao de
+ * uma mensagem desligaria a exibicao dela em silencio (CLAUDE.md 3.2-d/e).
+ */
+
+/** Mensagens exatas. Mantidas em ordem alfabetica para a revisao ser legivel. */
+export const MENSAGENS_DO_USUARIO: readonly string[] = [
+  // --- acesso e sessao
+  'Acesso negado',
+  'E-mail ou senha incorretos.',
+  'Muitas tentativas. Tente novamente mais tarde.',
+  'Token de compartilhamento inválido ou expirado.',
+  'Token de compartilhamento não fornecido.',
+  'O cadastro completo do motorista inclui dados de saúde, e você não tem permissão para ver esses dados.',
+
+  // --- senha e perfil do proprio usuario
+  'A nova senha deve conter no mínimo 12 caracteres',
+  'Credencial não configurada para este usuário',
+  'Formato de avatar inválido. Envie uma imagem válida (base64 ou URL HTTP/HTTPS)',
+  'Imagem de avatar inválida',
+  'Nome não pode ficar em branco',
+  'Senha atual é obrigatória',
+  'Senha atual incorreta',
+
+  // --- cadastro nao encontrado: o usuario abriu algo que nao existe mais
+  'Cadastro do motorista não encontrado.',
+  'Contrato não encontrado.',
+  'Entidade ou motorista não encontrado',
+  'Modelo de manutenção preventiva não encontrado ou inativo.',
+  'Motorista não encontrado.',
+  'Registro não encontrado',
+  'Usuário não encontrado',
+  'Veículo não encontrado',
+
+  // --- link publico de formulario, aberto por quem nao tem sessao
+  'Link de formulário inválido.',
+  'Link de formulário inválido ou não encontrado.',
+  'Link de formulário não encontrado.',
+
+  // --- regra de negocio: o dado existe e o sistema recusa a operacao
+  'A análise do documento mudou enquanto a operação estava em andamento. Atualize a análise e tente novamente; se persistir, inicie uma nova leitura.',
+  'Auto de infração já cadastrado',
+  'Conflito ao cadastrar a multa',
+  'Conflito ao confirmar a multa',
+  'Gere o documento do contrato antes de marcá-lo como assinado.',
+  'Já existe um veículo com a mesma Placa ou RENAVAM.',
+  'O arquivo não corresponde ao arquivo mestre aprovado da MoveFlex.',
+  'O modelo padrão MoveFlex é imutável e só aceita o arquivo mestre aprovado.',
+  'O motorista precisa ter dado consentimento no WhatsApp para receber esta mensagem.',
+  'PDF do contrato ainda não foi gerado ou está indisponível.',
+  'Para alterar a quilometragem, use o registro de KM.',
+  'Selecione exatamente uma obrigação.',
+  'Use a ação de ciclo de vida do veículo para esta mudança.',
+
+  // --- entrada que o usuario digitou e pode corrigir na hora
+  'Informe entre 1 e 100 leituras de KM.',
+  'Informe placa, RENAVAM ou chassi para consulta.',
+  'Lote de KM inválido ou com veículo duplicado.',
+  'Nome, email e papel são obrigatórios',
+  'Telefone do motorista inválido ou motorista não vinculado',
+
+  // --- arquivo e anexo
+  'Este anexo é um registro legado anterior à migração e não possui arquivo persistido no servidor.',
+  'O arquivo passa do tamanho máximo permitido.',
+
+  // --- recurso de IA desligado neste ambiente
+  'Análise automática de documento veicular indisponível neste ambiente.',
+  'Análise automática de multa indisponível neste ambiente.',
+];
+
+/**
+ * Mensagens montadas em tempo de execucao. Cada padrao corresponde a UMA
+ * mensagem conhecida de src/server, com a parte variavel marcada. Nao use isso
+ * para abrir caminho a texto generico: o padrao tem de ancorar inicio e fim.
+ */
+export const PADROES_DO_USUARIO: readonly RegExp[] = [
+  // src/server/attachmentRoutes.ts — provedor de armazenamento nao configurado
+  /^Este arquivo está armazenado no provedor .+, que não está configurado neste ambiente\. O registro permanece íntegro no banco de dados\.$/,
+  // src/server/userProfileRoutes.ts — campo bloqueado no perfil pessoal
+  /^Operação negada: não é permitido alterar o campo '.+' pelo perfil pessoal\.$/,
+  // src/server/contractRoutes.ts — campos que faltam para gerar o contrato
+  /^Preencha os dados obrigatórios antes de gerar o contrato: .+\.$/,
+];
+
+const EXATAS = new Set(MENSAGENS_DO_USUARIO);
+
+/** Esta mensagem foi declarada como texto para o usuario final? */
+export function ehMensagemDoUsuario(mensagem: unknown): boolean {
+  if (typeof mensagem !== 'string') return false;
+  const texto = mensagem.trim();
+  if (texto.length === 0) return false;
+  if (EXATAS.has(texto)) return true;
+  return PADROES_DO_USUARIO.some((padrao) => padrao.test(texto));
+}
+
+/**
+ * FORA DE PROPOSITO, e a lista existe para a decisao ficar registrada: estas
+ * mensagens estao em portugues e MESMO ASSIM nao entram, porque falam da
+ * requisicao e nao do dado do usuario (criterio 2 acima). Quem le "Solicitacao
+ * de multa invalida" na tela nao sabe o que corrigir; o fallback do componente
+ * ("Nao foi possivel salvar a multa.") diz o mesmo com menos ruido, e o texto
+ * tecnico continua no console para o suporte.
+ *
+ *   'Dados da vistoria inválidos'                             vehicleInspectionRoutes.ts
+ *   'ID do motorista inválido.'                               driverFormTokenRoutes.ts
+ *   'Parâmetros inválidos para geração de link do WhatsApp'    whatsappRoutes.ts
+ *   'Payload de renegociação inválido'                         financeRoutes.ts
+ *   'Solicitação de ciclo de vida do veículo inválida'         vehicleLifecycleRoutes.ts
+ *   'Solicitação de multa inválida'                            trafficTicketRoutes.ts
+ *   'Tabela de credenciais não disponível'                     authRoutes
+ *
+ * Fora tambem, por alcance: 'Unauthorized: Authentication required' aparece 61
+ * vezes em 53 arquivos de src/server. Traduzir exigiria tocar os 53 no mesmo
+ * commit (CLAUDE.md 3.2-b) e um 401 de sessao expirada nao chega a tela: o
+ * frontend trata o 401 levando de volta ao login. Fica em ingles, invisivel.
+ *
+ * Os 500 tambem ficam fora por inteiro, inclusive os seis escritos em portugues
+ * ('Falha ao carregar perfil' e parentes). Erro 500 e defeito nosso: o usuario
+ * nao tem acao possivel, e o fallback do componente ja diz que a operacao
+ * falhou.
+ */
+
+/**
+ * Acrescenta `exibivel: true` a resposta de erro cuja mensagem foi declarada
+ * acima. Fica aqui, e nao solto dentro do server.ts, para poder ser exercitado
+ * por teste sem subir o Express inteiro.
+ *
+ * So mexe em resposta com status >= 400 e corpo objeto. O corpo de sucesso
+ * nunca e tocado, o que importa porque ha clientes que validam a lista exata de
+ * chaves do corpo e quebrariam com um campo a mais.
+ */
+export function marcarRespostasExibiveis() {
+  return function middleware(
+    _req: unknown,
+    res: { statusCode: number; json: (corpo: unknown) => unknown },
+    next: () => void,
+  ): void {
+    const jsonOriginal = res.json.bind(res);
+    res.json = (corpo: unknown) => {
+      if (
+        corpo !== null &&
+        typeof corpo === 'object' &&
+        !Array.isArray(corpo) &&
+        res.statusCode >= 400 &&
+        ehMensagemDoUsuario((corpo as { error?: unknown }).error)
+      ) {
+        return jsonOriginal({ ...(corpo as Record<string, unknown>), exibivel: true });
+      }
+      return jsonOriginal(corpo);
+    };
+    next();
+  };
+}

@@ -1,3 +1,4 @@
+import { ErroDeNegocio, messageForUser } from '../../api/apiErrorPresentation';
 import React, { useId, useMemo, useRef, useState } from 'react';
 import {
  VehicleInspectionClient,
@@ -194,7 +195,7 @@ export function VehicleInspectionWizardModal({
  [slot]: { dataUrl: compressed.dataUrl, file: compressed.file },
  }));
  } catch (e) {
- setError(e instanceof Error ? e.message : 'Falha ao processar foto');
+ setError(messageForUser(e, 'Falha ao processar foto'));
  } finally {
  setUploadingSlot(null);
  }
@@ -251,7 +252,7 @@ export function VehicleInspectionWizardModal({
  try {
  const km = Number(odometer);
  if (!Number.isInteger(km) || km < currentKm) {
- throw new Error('A KM informada não pode ser menor que a KM atual do veículo.');
+ throw new ErroDeNegocio('A KM informada não pode ser menor que a KM atual do veículo.');
  }
 
  let targetInspection = createdInspection;
@@ -355,7 +356,7 @@ export function VehicleInspectionWizardModal({
 
  onSuccess(targetInspection);
  } catch (e) {
- setError(e instanceof Error ? e.message : 'Falha ao salvar vistoria.');
+ setError(messageForUser(e, 'Falha ao salvar vistoria.'));
  } finally {
  setSubmitting(false);
  setUploadStatusText(null);

@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 // AutoERP Operational Execution Center View (Phase 3.57)
 
 import React, { useState, useEffect } from 'react';
@@ -136,7 +137,7 @@ export const OperationalExecutionCenterView: React.FC<OperationalExecutionCenter
  setPlanningBuckets(plan);
  setCommunications(comms);
  } catch (err: any) {
- showToast(`Erro ao carregar dados: ${err.message}`);
+ showToast(`Erro ao carregar dados: ${messageForUser(err, 'Não foi possível carregar os dados.')}`);
  } finally {
  setLoading(false);
  }
@@ -167,7 +168,7 @@ export const OperationalExecutionCenterView: React.FC<OperationalExecutionCenter
  setNewDescription('');
  loadAllData();
  } catch (err: any) {
- showToast(`Erro ao criar atividade: ${err.message}`);
+ showToast(`Erro ao criar atividade: ${messageForUser(err, 'Não foi possível criar a atividade.')}`);
  }
  };
 
@@ -177,7 +178,7 @@ export const OperationalExecutionCenterView: React.FC<OperationalExecutionCenter
  showToast(`Status da atividade atualizado para ${status}`);
  loadAllData();
  } catch (err: any) {
- showToast(`Erro ao atualizar status: ${err.message}`);
+ showToast(`Erro ao atualizar status: ${messageForUser(err, 'Não foi possível atualizar o status.')}`);
  }
  };
 
@@ -193,7 +194,7 @@ export const OperationalExecutionCenterView: React.FC<OperationalExecutionCenter
  showToast('Pendência convertida em Tarefa Operacional!');
  loadAllData();
  } catch (err: any) {
- showToast(`Erro ao converter pendência: ${err.message}`);
+ showToast(`Erro ao converter pendência: ${messageForUser(err, 'Não foi possível converter a pendência.')}`);
  }
  };
 
@@ -218,7 +219,7 @@ export const OperationalExecutionCenterView: React.FC<OperationalExecutionCenter
  setNewCommMessage('');
  loadAllData();
  } catch (err: any) {
- showToast(`Erro ao registrar comunicação: ${err.message}`);
+ showToast(`Erro ao registrar comunicação: ${messageForUser(err, 'Não foi possível registrar a comunicação.')}`);
  }
  };
 
@@ -229,7 +230,7 @@ export const OperationalExecutionCenterView: React.FC<OperationalExecutionCenter
  setTestResults(res);
  showToast('Suíte de testes da Fase 3.57 concluída!');
  } catch (err: any) {
- showToast(`Erro ao executar testes: ${err.message}`);
+ showToast(`Erro ao executar testes: ${messageForUser(err, 'Não foi possível executar os testes.')}`);
  } finally {
  setTestingRunning(false);
  }

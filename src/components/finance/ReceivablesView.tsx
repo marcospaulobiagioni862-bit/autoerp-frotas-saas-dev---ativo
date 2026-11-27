@@ -1,3 +1,4 @@
+import { ErroDeNegocio, messageForUser } from '../../api/apiErrorPresentation';
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import { InstallmentCompetenceFields } from './InstallmentCompetenceFields';
 import { installmentCompetences, type InstallmentCompetenceMode } from '../../shared/utils/installmentCompetence';
@@ -126,7 +127,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ onOpenReceiptM
  setReceivables(list.sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime()));
  } catch (err) {
  if (isAuthenticationExpiredError(err)) return;
- alert(err instanceof Error ? err.message : 'Erro ao carregar contas a receber.');
+ alert(messageForUser(err, 'Erro ao carregar contas a receber.'));
  setReceivables([]);
  setCategories([]);
  setDrivers([]);
@@ -148,7 +149,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ onOpenReceiptM
  const resolveCategoryId = async (): Promise<string> => {
  if (categoryId !== OTHER_CATEGORY) return categoryId;
  const name = otherCategoryName.trim();
- if (!name) throw new Error('Informe qual é a categoria em Outros / Diversos.');
+ if (!name) throw new ErroDeNegocio('Informe qual é a categoria em Outros / Diversos.');
  const existing = categories.find((category) => category.name.trim().toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'));
  if (existing) return existing.id;
  await FinanceMasterDataClient.createCategory({ name, type: 'INCOME' });
@@ -157,7 +158,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ onOpenReceiptM
  category.active && (category.type === 'INCOME' || category.type === 'BOTH') &&
  category.name.trim().toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR')
  );
- if (!created) throw new Error('A categoria não foi confirmada. Tente novamente.');
+ if (!created) throw new ErroDeNegocio('A categoria não foi confirmada. Tente novamente.');
  const refreshed = masterData.categories
  .filter((category) => category.active && (category.type === 'INCOME' || category.type === 'BOTH'))
  .map((category) => ({ id: category.id, name: category.name, type: category.type } as TrafficTicketFinancialCategory));
@@ -218,7 +219,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ onOpenReceiptM
  await loadReceivables();
  } catch (err) {
  if (isAuthenticationExpiredError(err)) return;
- alert(err instanceof Error ? err.message : 'Erro ao criar título a receber.');
+ alert(messageForUser(err, 'Erro ao criar título a receber.'));
  } finally {
  setCreateLoading(false);
  }
@@ -228,14 +229,14 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ onOpenReceiptM
  if (!cancelTargetId) return;
  try {
  const item = receivables.find((receivable) => receivable.id === cancelTargetId);
- if (!item) throw new Error('Título a receber não encontrado na lista atual.');
+ if (!item) throw new ErroDeNegocio('Título a receber não encontrado na lista atual.');
  await FinanceObligationClient.cancelReceivable(cancelTargetId, 'Cancelamento via interface');
  setActionMessage('Título a receber cancelado com sucesso.');
  setCancelTargetId(null);
  await loadReceivables();
  } catch (err) {
  if (isAuthenticationExpiredError(err)) return;
- alert(err instanceof Error ? err.message : 'Erro ao cancelar título.');
+ alert(messageForUser(err, 'Erro ao cancelar título.'));
  setCancelTargetId(null);
  }
  };
@@ -247,7 +248,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ onOpenReceiptM
  setActionMessage('Link do WhatsApp gerado e registrado no sistema com sucesso.');
  } catch (err) {
  if (isAuthenticationExpiredError(err)) return;
- setActionMessage(err instanceof Error ? err.message : 'Falha ao gerar link do WhatsApp.');
+ setActionMessage(messageForUser(err, 'Falha ao gerar link do WhatsApp.'));
  }
  };
 

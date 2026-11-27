@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { Banknote, X } from 'lucide-react';
 import {
@@ -44,7 +45,7 @@ export const CreditCardStatementPaymentAction: React.FC<CreditCardStatementPayme
  if (eligible.length === 0) setMessage('Nenhuma transferência autoritativa elegível foi encontrada para liquidar exatamente este saldo.');
  } catch (error) {
  setTransfers([]);
- setMessage(error instanceof Error ? error.message : 'Não foi possível carregar transferências autoritativas.');
+ setMessage(messageForUser(error, 'Não foi possível carregar transferências autoritativas.'));
  } finally {
  setLoading(false);
  }
@@ -67,7 +68,7 @@ export const CreditCardStatementPaymentAction: React.FC<CreditCardStatementPayme
  await onSuccess();
  } catch (error) {
  // Preserve the same idempotency key on uncertain retry.
- setMessage(error instanceof Error ? error.message : 'Não foi possível registrar o pagamento.');
+ setMessage(messageForUser(error, 'Não foi possível registrar o pagamento.'));
  } finally {
  setPaying(false);
  }

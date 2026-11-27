@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { MaintenanceClient, type PartStockManualMovementType, type PartStockMovement } from '../../api/maintenanceClient';
 import type { Part } from '../../types/entities';
@@ -38,10 +39,10 @@ export const PartStockCatalog:React.FC<Props>=({parts,onRefresh,onNewPart})=>{
  useEffect(()=>{void refreshSummary();},[parts.map(part=>`${part.id}:${part.currentStock}:${part.status}`).join('|')]);
  const reversedIds=useMemo(()=>new Set(history.map(item=>item.reversedMovementId).filter((value):value is string=>Boolean(value))),[history]);
 
- const perform=async(action:()=>Promise<void>)=>{setBusy(true);setError(null);try{await action();await onRefresh();await refreshSummary();}catch(err){setError(err instanceof Error?err.message:'Operação de estoque falhou.');}finally{setBusy(false);}};
+ const perform=async(action:()=>Promise<void>)=>{setBusy(true);setError(null);try{await action();await onRefresh();await refreshSummary();}catch(err){setError(messageForUser(err, 'Operação de estoque falhou.'));}finally{setBusy(false);}};
  const openMovement=(part:Part)=>{setMovementTarget(part);setMovementType('ENTRY');setQuantity('1');setReason('');setError(null);};
  const submitMovement=async(event:React.FormEvent)=>{event.preventDefault();if(!movementTarget)return;const qty=Number(quantity);if(!Number.isFinite(qty)||qty<=0){setError('Informe uma quantidade válida.');return;}const needsReason=['ADJUSTMENT_IN','ADJUSTMENT_OUT','LOSS'].includes(movementType);if(needsReason&&!reason.trim()){setError('Informe o motivo desta movimentação.');return;}await perform(async()=>{await MaintenanceClient.movePartStock(movementTarget.id,{movementType,quantity:qty,reason:reason.trim()||undefined,idempotencyKey:`manual:${movementTarget.id}:${crypto.randomUUID()}`});setMovementTarget(null);});};
- const openHistory=async(part:Part)=>{setHistoryTarget(part);setHistory([]);setHistoryLoading(true);setError(null);try{setHistory(await MaintenanceClient.listPartMovements(part.id));}catch(err){setError(err instanceof Error?err.message:'Falha ao carregar histórico.');}finally{setHistoryLoading(false);}};
+ const openHistory=async(part:Part)=>{setHistoryTarget(part);setHistory([]);setHistoryLoading(true);setError(null);try{setHistory(await MaintenanceClient.listPartMovements(part.id));}catch(err){setError(messageForUser(err, 'Falha ao carregar histórico.'));}finally{setHistoryLoading(false);}};
  const openEdit=(part:Part)=>{setEditTarget(part);setEditName(part.name);setEditCost(String(part.currentCost));setEditMinimum(String(part.minimumStock));setError(null);};
  const submitEdit=async(event:React.FormEvent)=>{event.preventDefault();if(!editTarget)return;const cost=Number(editCost),minimum=Number(editMinimum);if(!editName.trim()||!Number.isFinite(cost)||cost<0||!Number.isFinite(minimum)||minimum<0){setError('Revise nome, custo e estoque mínimo.');return;}await perform(async()=>{await MaintenanceClient.updatePart(editTarget.id,{name:editName.trim(),currentCost:cost,minimumStock:minimum});setEditTarget(null);});};
  const toggleArchive=(part:Part)=>void perform(async()=>{await MaintenanceClient.updatePart(part.id,{status:part.status==='ACTIVE'?'INACTIVE':'ACTIVE'});});

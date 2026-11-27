@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
  Activity,
@@ -235,7 +236,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  setGeneratedTokenData(tokenResult);
  setFormTokenModalOpen(true);
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Falha ao gerar link do formulário.');
+ alert(messageForUser(err, 'Falha ao gerar link do formulário.'));
  } finally {
  setGeneratingToken(false);
  }
@@ -265,7 +266,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  setSummary(supplemental);
  } catch (err: unknown) {
  setSummary(null);
- setError(err instanceof Error ? err.message : 'Erro ao carregar os detalhes do motorista.');
+ setError(messageForUser(err, 'Erro ao carregar os detalhes do motorista.'));
  } finally {
  setLoading(false);
  }
@@ -285,7 +286,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  setWhatsappTaskProposals(taskProposals);
  setWhatsappObservability(observability);
  } catch (err: unknown) {
- setWhatsappError(err instanceof Error ? err.message : 'Erro ao carregar as comunicações de WhatsApp.');
+ setWhatsappError(messageForUser(err, 'Erro ao carregar as comunicações de WhatsApp.'));
  } finally {
  setWhatsappLoading(false);
  }
@@ -320,7 +321,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  await loadData();
  onDriverUpdated?.();
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao bloquear motorista.');
+ alert(messageForUser(err, 'Erro ao bloquear motorista.'));
  } finally {
  setActionLoading(false);
  }
@@ -336,7 +337,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  await loadData();
  onDriverUpdated?.();
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao desbloquear motorista.');
+ alert(messageForUser(err, 'Erro ao desbloquear motorista.'));
  } finally {
  setActionLoading(false);
  }
@@ -350,7 +351,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  applyHealthProfile(health);
  setIsHealthUnlocked(true);
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Acesso negado aos dados de saúde.');
+ alert(messageForUser(err, 'Acesso negado aos dados de saúde.'));
  setIsHealthUnlocked(false);
  } finally {
  setActionLoading(false);
@@ -376,7 +377,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  applyHealthProfile(health);
  setIsEditHealthOpen(false);
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao atualizar dados de saúde.');
+ alert(messageForUser(err, 'Erro ao atualizar dados de saúde.'));
  } finally {
  setActionLoading(false);
  }
@@ -404,7 +405,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  setDriverAttachmentRefresh((value) => value + 1);
  await loadData();
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao adicionar documento.');
+ alert(messageForUser(err, 'Erro ao adicionar documento.'));
  } finally {
  setActionLoading(false);
  }
@@ -416,7 +417,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  await DocumentClient.archive(documentId);
  await loadData();
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao arquivar documento.');
+ alert(messageForUser(err, 'Erro ao arquivar documento.'));
  }
  };
 
@@ -432,7 +433,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  alert('Este mesmo lembrete já estava preparado; nenhuma duplicata foi criada.');
  }
  } catch (err: unknown) {
- setWhatsappError(err instanceof Error ? err.message : 'Erro ao preparar o lembrete.');
+ setWhatsappError(messageForUser(err, 'Erro ao preparar o lembrete.'));
  setWhatsappLoading(false);
  }
  };
@@ -445,7 +446,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  const res = await WhatsappClient.getWaLink('CNH_EXPIRY', driverId);
  window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
  } catch (err: unknown) {
- setWhatsappError(err instanceof Error ? err.message : 'Erro ao gerar link de WhatsApp.');
+ setWhatsappError(messageForUser(err, 'Erro ao gerar link de WhatsApp.'));
  } finally {
  setWhatsappLoading(false);
  }
@@ -464,7 +465,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  await WhatsappClient.reviewTaskProposal(proposal.id, decision, reason);
  await loadWhatsappData();
  } catch (err: unknown) {
- setWhatsappError(err instanceof Error ? err.message : 'Erro ao revisar a proposta recebida.');
+ setWhatsappError(messageForUser(err, 'Erro ao revisar a proposta recebida.'));
  setWhatsappLoading(false);
  }
  };

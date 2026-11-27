@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 // AutoERP Decision Management Center View (Phase 3.59)
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -107,7 +108,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setDecisions(decList);
  setSnapshots(snapList);
  } catch (err: any) {
- setMessage({ type: 'error', text: `Erro ao carregar decisões: ${err.message}` });
+ setMessage({ type: 'error', text: messageForUser(err, 'Erro ao carregar decisões.') });
  } finally {
  setLoading(false);
  }
@@ -167,7 +168,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setNewSuccessCriteria('');
  loadData();
  } catch (err: any) {
- setMessage({ type: 'error', text: err.message });
+ setMessage({ type: 'error', text: messageForUser(err, 'Falha ao executar a operação.') });
  }
  };
 
@@ -177,7 +178,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setMessage({ type: 'success', text: 'Decisão aprovada formalmente com sucesso!' });
  loadData();
  } catch (err: any) {
- setMessage({ type: 'error', text: err.message });
+ setMessage({ type: 'error', text: messageForUser(err, 'Falha ao executar a operação.') });
  }
  };
 
@@ -187,7 +188,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setMessage({ type: 'success', text: 'Execução iniciada e convertida em tarefa operacional!' });
  loadData();
  } catch (err: any) {
- setMessage({ type: 'error', text: err.message });
+ setMessage({ type: 'error', text: messageForUser(err, 'Falha ao executar a operação.') });
  }
  };
 
@@ -202,7 +203,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setMessage({ type: 'success', text: 'Decisão escalonada para o nível executivo superior!' });
  loadData();
  } catch (err: any) {
- setMessage({ type: 'error', text: err.message });
+ setMessage({ type: 'error', text: messageForUser(err, 'Falha ao executar a operação.') });
  }
  };
 
@@ -233,7 +234,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setActualResultInput('');
  loadData();
  } catch (err: any) {
- setMessage({ type: 'error', text: err.message });
+ setMessage({ type: 'error', text: messageForUser(err, 'Falha ao executar a operação.') });
  }
  };
 
@@ -243,7 +244,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setMessage({ type: 'success', text: 'Decisão encerrada formalmente no sistema!' });
  loadData();
  } catch (err: any) {
- setMessage({ type: 'error', text: err.message });
+ setMessage({ type: 'error', text: messageForUser(err, 'Falha ao executar a operação.') });
  }
  };
 
@@ -265,7 +266,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setReopenReason('');
  loadData();
  } catch (err: any) {
- setMessage({ type: 'error', text: err.message });
+ setMessage({ type: 'error', text: messageForUser(err, 'Falha ao executar a operação.') });
  }
  };
 
@@ -275,7 +276,7 @@ export const DecisionManagementCenterView: React.FC<Props> = ({
  setMessage({ type: 'success', text: 'Snapshot executivo imutável gravado com sucesso!' });
  loadData();
  } catch (err: any) {
- setMessage({ type: 'error', text: err.message });
+ setMessage({ type: 'error', text: messageForUser(err, 'Falha ao executar a operação.') });
  }
  };
 

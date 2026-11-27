@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import {
   AlertTriangle,
@@ -169,7 +170,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
         onClose();
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Falha ao atualizar dados do colaborador.');
+      setError(messageForUser(cause, 'Falha ao atualizar dados do colaborador.'));
     } finally {
       setLoading(false);
     }

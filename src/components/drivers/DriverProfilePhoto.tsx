@@ -1,3 +1,4 @@
+import { ErroDeNegocio, messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Trash2, User } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -50,7 +51,7 @@ export const DriverProfilePhoto: React.FC<DriverProfilePhotoProps> = ({ driverId
  } catch (err: unknown) {
  setPhoto(undefined);
  replacePreviewUrl(null);
- setError(err instanceof Error ? err.message : 'Foto do motorista indisponível.');
+ setError(messageForUser(err, 'Foto do motorista indisponível.'));
  } finally {
  setLoading(false);
  }
@@ -67,7 +68,7 @@ export const DriverProfilePhoto: React.FC<DriverProfilePhotoProps> = ({ driverId
  setError(null);
  try {
  if (!PROFILE_PHOTO_MIME_TYPES.includes(file.type)) throw new Error('Use uma imagem JPEG, PNG ou WEBP.');
- if (file.size <= 0) throw new Error('A imagem está vazia.');
+ if (file.size <= 0) throw new ErroDeNegocio('A imagem está vazia.');
  if (file.size > PROFILE_PHOTO_MAX_BYTES) throw new Error('A imagem excede 10 MB.');
 
  const previous = photo;
@@ -82,7 +83,7 @@ export const DriverProfilePhoto: React.FC<DriverProfilePhotoProps> = ({ driverId
  if (previous) await AttachmentClient.archive(previous.id);
  await load();
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Erro ao salvar a foto.');
+ setError(messageForUser(err, 'Erro ao salvar a foto.'));
  } finally {
  setBusy(false);
  if (inputRef.current) inputRef.current.value = '';
@@ -98,7 +99,7 @@ export const DriverProfilePhoto: React.FC<DriverProfilePhotoProps> = ({ driverId
  setPhoto(undefined);
  replacePreviewUrl(null);
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Erro ao remover a foto.');
+ setError(messageForUser(err, 'Erro ao remover a foto.'));
  } finally {
  setBusy(false);
  }

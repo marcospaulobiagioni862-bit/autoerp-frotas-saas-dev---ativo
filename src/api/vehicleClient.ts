@@ -1,12 +1,14 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { Vehicle, KmRecord, VehicleOwnershipHistory } from '../types/entities';
 import type { VehicleDetailedSummary } from '../domain/services/VehicleLegacyDetailsBridge';
 import { VehicleStatus } from '../types/enums';
 import { cachedRead, invalidateCache } from './requestCache';
 
 export class VehicleApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'VehicleApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -43,11 +45,12 @@ function validateKmRecord(value: unknown): KmRecord {
 
 async function apiError(response: Response): Promise<VehicleApiError> {
   let message = `Vehicle request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string' && payload.error) message = payload.error;
+    if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {}
-  return new VehicleApiError(response.status, message);
+  return new VehicleApiError(response.status, message, exibivel);
 }
 
 export interface VehicleUpdateInput {

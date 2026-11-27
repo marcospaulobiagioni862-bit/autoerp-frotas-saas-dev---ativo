@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { requestGuardedClose } from '../../app/unsavedChangesAuthority';
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Calendar, Car, DollarSign, Edit2, FileText, FolderOpen, Gauge, History, MessageSquare, Receipt, ShieldCheck, User, X } from 'lucide-react';
@@ -172,7 +173,7 @@ export const ContractDetailsModal: React.FC<ContractDetailsModalProps> = ({ isOp
  setDepositPaymentMethodId((current) => options.paymentMethods.some((item) => item.id === current) ? current : (options.paymentMethods[0]?.id || ''));
  setDepositAmount(remainingDeposit > 0 ? String(remainingDeposit) : '');
  } catch (caught) {
- if (version === versionRef.current) setError(caught instanceof Error ? caught.message : 'Erro ao carregar contrato.');
+ if (version === versionRef.current) setError(messageForUser(caught, 'Erro ao carregar contrato.'));
  } finally {
  if (version === versionRef.current) setLoading(false);
  }
@@ -197,7 +198,7 @@ export const ContractDetailsModal: React.FC<ContractDetailsModalProps> = ({ isOp
  await load();
  onRefresh();
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Falha na operação do contrato.');
+ setError(messageForUser(caught, 'Falha na operação do contrato.'));
  await load();
  onRefresh();
  } finally {
@@ -281,7 +282,7 @@ export const ContractDetailsModal: React.FC<ContractDetailsModalProps> = ({ isOp
  alert(`Link do contrato gerado:\n${res.publicPdfUrl}\n\nO motorista não possui telefone válido com DDD cadastrado para abertura direta do WhatsApp.`);
  }
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Falha ao gerar link para o WhatsApp.');
+ setError(messageForUser(err, 'Falha ao gerar link para o WhatsApp.'));
  }
  };
 
@@ -291,7 +292,7 @@ export const ContractDetailsModal: React.FC<ContractDetailsModalProps> = ({ isOp
  const res = await WhatsappClient.getWaLink('KM_REQUEST', contract.id);
  window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Falha ao gerar link para o WhatsApp.');
+ setError(messageForUser(err, 'Falha ao gerar link para o WhatsApp.'));
  }
  };
 

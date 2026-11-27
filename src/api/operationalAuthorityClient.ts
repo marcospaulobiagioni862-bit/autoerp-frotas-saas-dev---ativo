@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { ProductionIncident, IncidentSeverity, IncidentStatus } from '../domain/incident-management/types';
 import type { ExecutiveOperationsSnapshot } from '../domain/operations/types';
 import type { Task, TaskPriority, TaskStatus } from '../domain/workflow/types';
@@ -8,7 +9,7 @@ function record(value:unknown):JsonRecord{if(!value||typeof value!=='object'||Ar
 function task(value:unknown):Task{const item=record(value);if(typeof item.id!=='string'||typeof item.companyId!=='string'||typeof item.title!=='string'||typeof item.status!=='string'||typeof item.priority!=='string'||typeof item.dueAt!=='string')throw new Error('Invalid task payload');return item as unknown as Task;}
 function incident(value:unknown):ProductionIncident{const item=record(value);if(typeof item.id!=='string'||typeof item.companyId!=='string'||typeof item.title!=='string'||typeof item.status!=='string'||typeof item.severity!=='string'||typeof item.detectedAt!=='string')throw new Error('Invalid incident payload');return item as unknown as ProductionIncident;}
 function snapshot(value:unknown):ExecutiveOperationsSnapshot{const item=record(value);if(typeof item.id!=='string'||typeof item.companyId!=='string'||typeof item.generatedAt!=='string'||typeof item.healthScore!=='number'||!item.kpis||!Array.isArray(item.topPriorityActions))throw new Error('Invalid executive snapshot payload');return item as unknown as ExecutiveOperationsSnapshot;}
-async function apiError(response:Response):Promise<Error>{let message=`Operational request failed (${response.status})`;try{const payload=record(await response.json());if(typeof payload.error==='string')message=payload.error;}catch{}return new Error(message);}
+async function apiError(response:Response):Promise<Error>{let message=`Operational request failed (${response.status})`;let exibivel=false;try{const payload=record(await response.json());if(typeof payload.error==='string'){message=payload.error;exibivel=payload.exibivel===true;}}catch{}return markBusinessError(new Error(message),exibivel);}
 function key(value?:string):string{return value||crypto.randomUUID();}
 async function request(url:string,init?:RequestInit):Promise<JsonRecord>{const response=await fetch(url,{credentials:'include',...init});if(!response.ok)throw await apiError(response);return record(await response.json());}
 function write(method:'POST'|'PATCH',body:unknown,idempotencyKey?:string):RequestInit{return {method,headers:{'content-type':'application/json','x-idempotency-key':key(idempotencyKey)},body:JSON.stringify(body)};}

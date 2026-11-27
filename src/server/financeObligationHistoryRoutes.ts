@@ -38,7 +38,7 @@ export function registerFinanceObligationHistoryRoutes(app: Express): void {
     const receivableId = cleanId(req.query.receivableId);
     const payableId = cleanId(req.query.payableId);
     if ((receivableId ? 1 : 0) + (payableId ? 1 : 0) !== 1) {
-      res.status(400).json({ error: 'Exactly one obligation id is required' });
+      res.status(400).json({ error: 'Selecione exatamente uma obrigação.' });
       return;
     }
 

@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { formatDateBR } from '../../shared/utils/date';
 import { SettlementLateInterest, settlementQuote, settlementLocalDate } from './SettlementLateInterest';
 import React, { useId, useState, useEffect, useRef } from 'react';
@@ -89,7 +90,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, rec
  } catch (err) {
  setAccounts([]);
  setMethods([]);
- setError(err instanceof Error ? err.message : 'Erro ao carregar opções financeiras.');
+ setError(messageForUser(err, 'Erro ao carregar opções financeiras.'));
  }
  };
 
@@ -121,7 +122,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, rec
  .catch((err) => {
  if (!active) return;
  setDailyQuote(null);
- setError(err instanceof Error ? err.message : 'Erro ao calcular diária de atraso.');
+ setError(messageForUser(err, 'Erro ao calcular diária de atraso.'));
  })
  .finally(() => {
  if (active) setDailyQuoteLoading(false);
@@ -199,7 +200,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, rec
  setConfirmOpen(false);
  // Preserve the same command key on an ambiguous/network failure. A retry
  // with unchanged fields therefore converges to the first committed result.
- setError(err.message || 'Erro ao registrar o recebimento.');
+ setError(messageForUser(err, 'Erro ao registrar o recebimento.'));
  return;
  } finally {
  setIsSubmitting(false);

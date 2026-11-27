@@ -1,11 +1,13 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { Contract, ContractArtifact, ContractSignatureMethod, FileAttachment } from '../types/entities';
 import { runIdempotentMutation } from './idempotentMutation';
 import { asApiRecord, normalizeNumericFields } from './apiPayloadNormalization';
 
 export class ContractExecutionApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly code?: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean, public readonly code?: string) {
     super(message);
     this.name = 'ContractExecutionApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -52,15 +54,16 @@ function validateContract(value: unknown): Contract {
 
 async function apiError(response: Response): Promise<ContractExecutionApiError> {
   let message = `Contract execution request failed (${response.status})`;
+  let exibivel = false;
   let code: string | undefined;
   try {
     const payload = asApiRecord(await response.json(), 'contract execution');
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
     if (typeof payload.code === 'string') code = payload.code;
   } catch {
     // Preserve status and fail closed.
   }
-  return new ContractExecutionApiError(response.status, message, code);
+  return new ContractExecutionApiError(response.status, message, exibivel, code);
 }
 
 async function generatedRequest(contractId: string, action: 'generate-pdf' | 'generate-docx' | 'generate-pdf-from-docx') {

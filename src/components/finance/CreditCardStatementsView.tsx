@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CreditCard, Eye, Lock, RefreshCw, X } from 'lucide-react';
 import { CreditCardStatementClient, type CreditCardProfileSummary, type CreditCardStatementDetail, type CreditCardStatementStatus, type CreditCardStatementSummary } from '../../api/creditCardStatementClient';
@@ -47,7 +48,7 @@ export const CreditCardStatementsView: React.FC = () => {
  setStatements([]);
  setProfileId('');
  setCycleRef('');
- setMessage(error instanceof Error ? error.message : 'Não foi possível carregar cartões e faturas.');
+ setMessage(messageForUser(error, 'Não foi possível carregar cartões e faturas.'));
  } finally {
  setLoading(false);
  }
@@ -62,7 +63,7 @@ export const CreditCardStatementsView: React.FC = () => {
  try {
  setDetail(await CreditCardStatementClient.getStatementDetail(statementId));
  } catch (error) {
- setDetailMessage(error instanceof Error ? error.message : 'Não foi possível carregar o detalhe autoritativo da fatura.');
+ setDetailMessage(messageForUser(error, 'Não foi possível carregar o detalhe autoritativo da fatura.'));
  } finally {
  setDetailLoading(false);
  }
@@ -77,7 +78,7 @@ export const CreditCardStatementsView: React.FC = () => {
  await load();
  if (detail?.statement.id === statement.id) await loadDetail(statement.id);
  } catch (error) {
- setMessage(error instanceof Error ? error.message : 'Não foi possível fechar a fatura.');
+ setMessage(messageForUser(error, 'Não foi possível fechar a fatura.'));
  } finally {
  setClosingStatementId(null);
  }

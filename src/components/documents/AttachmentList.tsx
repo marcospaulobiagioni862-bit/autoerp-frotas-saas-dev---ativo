@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { useDocumentAlertSettings } from '../../hooks/useDocumentAlertSettings';
 import { documentExpirationState, type DocumentAlertSettings, DEFAULT_DOCUMENT_ALERT_SETTINGS } from '../../shared/utils/documentAlertSettings';
 import { downloadBlob } from '../../shared/utils/downloadBlob';
@@ -103,7 +104,7 @@ export function AttachmentList({
  const data = await AttachmentClient.list({ entityType, entityId });
  setAttachments(data.filter((item) => !item.isArchived));
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Erro ao carregar anexos.');
+ setError(messageForUser(err, 'Erro ao carregar anexos.'));
  } finally {
  setLoading(false);
  }
@@ -161,7 +162,7 @@ export function AttachmentList({
  setPreviewZoom(1);
  setPreviewData({ url, type: blob.type, name: item.fileName });
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao carregar arquivo.');
+ alert(messageForUser(err, 'Erro ao carregar arquivo.'));
  }
  };
 
@@ -175,7 +176,7 @@ export function AttachmentList({
  const blob = await AttachmentClient.content(id);
  downloadBlob(blob, item.fileName);
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao baixar arquivo.');
+ alert(messageForUser(err, 'Erro ao baixar arquivo.'));
  }
  };
 
@@ -203,7 +204,7 @@ export function AttachmentList({
  }, 60_000);
  };
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao imprimir PDF.');
+ alert(messageForUser(err, 'Erro ao imprimir PDF.'));
  }
  };
 
@@ -222,7 +223,7 @@ export function AttachmentList({
  alert('O navegador não oferece envio direto de arquivos. O PDF foi baixado para você anexar no canal desejado.');
  } catch (err: unknown) {
  if (err instanceof DOMException && err.name === 'AbortError') return;
- alert(err instanceof Error ? err.message : 'Erro ao enviar PDF.');
+ alert(messageForUser(err, 'Erro ao enviar PDF.'));
  }
  };
 
@@ -246,7 +247,7 @@ export function AttachmentList({
  } catch (err: unknown) {
  setDocumentAiMessage({
  kind: 'error',
- text: err instanceof Error ? err.message : 'Erro ao solicitar extração documental.',
+ text: messageForUser(err, 'Erro ao solicitar extração documental.'),
  });
  } finally {
  setRequestingExtractionId(null);
@@ -267,7 +268,7 @@ export function AttachmentList({
  try {
  setHistoryItems(await DocumentAiClient.attachmentHistory(attachmentId));
  } catch (err: unknown) {
- setHistoryError(err instanceof Error ? err.message : 'Histórico de extração indisponível.');
+ setHistoryError(messageForUser(err, 'Histórico de extração indisponível.'));
  } finally {
  setHistoryLoading(false);
  }
@@ -282,7 +283,7 @@ export function AttachmentList({
  else if (entityType && entityId) await fetchAttachments();
  else setAttachments((current) => current.filter((item) => item.id !== deleteId));
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao arquivar documento.');
+ alert(messageForUser(err, 'Erro ao arquivar documento.'));
  }
  };
 
@@ -299,7 +300,7 @@ export function AttachmentList({
  else if (entityType && entityId) await fetchAttachments();
  else setAttachments((current) => current.filter((item) => item.id !== targetId));
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao excluir documento definitivamente.');
+ alert(messageForUser(err, 'Erro ao excluir documento definitivamente.'));
  }
  };
 

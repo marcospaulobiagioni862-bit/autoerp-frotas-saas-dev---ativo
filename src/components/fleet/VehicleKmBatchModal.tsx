@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, Gauge } from 'lucide-react';
 import type { Vehicle } from '../../types/entities';
@@ -68,7 +69,7 @@ export const VehicleKmBatchModal: React.FC<VehicleKmBatchModalProps> = ({
  await onSuccess();
  onClose();
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Falha ao atualizar quilometragens em lote.');
+ setError(messageForUser(caught, 'Falha ao atualizar quilometragens em lote.'));
  } finally {
  setLoading(false);
  }

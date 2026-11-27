@@ -1,11 +1,13 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { Driver, DriverHealthAndEmergency } from '../types/entities';
 import { DocumentStatus, DriverStatus } from '../types/enums';
 import { cachedRead, invalidateCache } from './requestCache';
 
 export class DriverApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'DriverApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -63,13 +65,14 @@ function validateDriver(value: unknown): Driver {
 
 async function apiError(response: Response): Promise<DriverApiError> {
   let message = `Driver request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve fail-closed status when response body is malformed.
   }
-  return new DriverApiError(response.status, message);
+  return new DriverApiError(response.status, message, exibivel);
 }
 
 export interface DriverAddressInput {

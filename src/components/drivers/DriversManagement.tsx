@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { lazy, Suspense, useState, useEffect, useMemo } from 'react';
 import {
  Users,
@@ -97,7 +98,7 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
  console.error('Erro ao carregar lista server-authoritative de motoristas:', driversResult.reason);
  setDrivers([]);
  setVehiclesMap({});
- setLoadError(driversResult.reason instanceof Error ? driversResult.reason.message : 'Falha ao carregar motoristas.');
+ setLoadError(messageForUser(driversResult.reason, 'Falha ao carregar motoristas.'));
  return;
  }
 
@@ -232,7 +233,7 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
  setDeletingDriver(null);
  await loadData();
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Erro ao arquivar o motorista.');
+ alert(messageForUser(err, 'Erro ao arquivar o motorista.'));
  } finally {
  setDeleteLoading(false);
  }
@@ -243,7 +244,7 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
  const res = await WhatsappClient.getWaLink('CNH_EXPIRY', driverId);
  window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
  } catch (err: unknown) {
- alert(err instanceof Error ? err.message : 'Falha ao gerar link do WhatsApp para CNH.');
+ alert(messageForUser(err, 'Falha ao gerar link do WhatsApp para CNH.'));
  }
  };
 

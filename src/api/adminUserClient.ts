@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export interface AdminUserDto {
   id: string;
   name: string;
@@ -69,13 +70,14 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `User administration request failed (${response.status})`;
+    let exibivel = false;
     try {
       const payload = record(await response.json());
-      if (typeof payload.error === 'string') message = payload.error;
+      if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed: keep transport/status-derived message.
     }
-    throw new Error(message);
+    throw markBusinessError(new Error(message), exibivel);
   }
   return response.json();
 }

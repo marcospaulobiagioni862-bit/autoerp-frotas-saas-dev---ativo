@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -140,13 +141,13 @@ export const PublicDriverFormPage: React.FC<{ token: string }> = ({ token }) => 
         setLoading(false);
         if (err.code === 'ALREADY_CONSUMED') {
           setErrorStatus('ALREADY_CONSUMED');
-          setErrorMessage(err.message || 'Este formulário já foi respondido e seu link era de uso único.');
+          setErrorMessage(messageForUser(err, 'Este formulário já foi respondido e seu link era de uso único.'));
         } else if (err.code === 'EXPIRED') {
           setErrorStatus('EXPIRED');
-          setErrorMessage(err.message || 'Este formulário expirou após 24 horas.');
+          setErrorMessage(messageForUser(err, 'Este formulário expirou após 24 horas.'));
         } else {
           setErrorStatus('NOT_FOUND');
-          setErrorMessage(err.message || 'Link inválido ou não encontrado.');
+          setErrorMessage(messageForUser(err, 'Link inválido ou não encontrado.'));
         }
       });
 
@@ -214,7 +215,7 @@ export const PublicDriverFormPage: React.FC<{ token: string }> = ({ token }) => 
 
       setSubmitted(true);
     } catch (err: any) {
-      setFormError(err.message || 'Ocorreu um erro ao salvar as informações. Tente novamente.');
+      setFormError(messageForUser(err, 'Ocorreu um erro ao salvar as informações. Tente novamente.'));
     } finally {
       setSubmitting(false);
     }

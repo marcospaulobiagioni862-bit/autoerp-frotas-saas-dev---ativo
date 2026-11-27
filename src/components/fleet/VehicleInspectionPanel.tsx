@@ -1,3 +1,4 @@
+import { ErroDeNegocio, messageForUser } from '../../api/apiErrorPresentation';
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import React,{useEffect,useMemo,useState} from 'react';
 import { ClipboardCheck,Plus,Smartphone,ArrowRightLeft,Camera,Shield,Eye,AlertTriangle,CheckCircle2,X } from 'lucide-react';
@@ -94,7 +95,7 @@ export function VehicleInspectionPanel({
  const[comparatorLoading,setComparatorLoading]=useState(false);
  const[previewImage,setPreviewImage]=useState<{url:string;label:string}|null>(null);
 
- const load=async()=>{try{setItems(await VehicleInspectionClient.list(vehicleId));}catch(e){setError(e instanceof Error?e.message:'Falha ao carregar vistorias.');}};
+ const load=async()=>{try{setItems(await VehicleInspectionClient.list(vehicleId));}catch(e){setError(messageForUser(e, 'Falha ao carregar vistorias.'));}};
  useEffect(()=>{void load();},[vehicleId]);
  useEffect(()=>{setOdometer(String(currentKm));},[currentKm]);
  const checked=useMemo(()=>Object.values(checklist).filter(Boolean).length,[checklist]);
@@ -107,9 +108,9 @@ export function VehicleInspectionPanel({
  setLoading(true);setError(null);
  try{
  const km=Number(odometer),fuel=Number(fuelLevel);
- if(!Number.isInteger(km)||km<currentKm)throw new Error('A KM da vistoria não pode ser menor que a KM atual do veículo.');
- if(!Number.isInteger(fuel)||fuel<0||fuel>100)throw new Error('Informe combustível entre 0% e 100%.');
- if(!resultPreview)throw new Error('Avalie todos os itens da vistoria técnica antes de salvar.');
+ if(!Number.isInteger(km)||km<currentKm)throw new ErroDeNegocio('A KM da vistoria não pode ser menor que a KM atual do veículo.');
+ if(!Number.isInteger(fuel)||fuel<0||fuel>100)throw new ErroDeNegocio('Informe combustível entre 0% e 100%.');
+ if(!resultPreview)throw new ErroDeNegocio('Avalie todos os itens da vistoria técnica antes de salvar.');
  if(!tireBrand.trim()||!tireModel.trim()||!tireMeasure.trim()||!batteryBrand.trim()||!batteryModel.trim())throw new Error('Informe marca, modelo e medida dos pneus e marca/modelo da bateria.');
  const item=await VehicleInspectionClient.create(vehicleId,{
  inspectionType:type,odometer:km,fuelLevel:fuel,checklist,
@@ -120,7 +121,7 @@ export function VehicleInspectionPanel({
  formDraft.clear();
  setItems(current=>[item,...current]);setExpanded(item.id);setNotes('');setChecklist(emptyChecklist());setTechnicalChecklist({});
  setTireBrand('');setTireModel('');setTireMeasure('');setBatteryBrand('');setBatteryModel('');
- }catch(e){setError(e instanceof Error?e.message:'Falha ao criar vistoria.');}
+ }catch(e){setError(messageForUser(e, 'Falha ao criar vistoria.'));}
  finally{setLoading(false);}
  };
 
@@ -128,12 +129,12 @@ export function VehicleInspectionPanel({
  setComparatorLoading(true);
  try {
  const targetContractId = targetId || contractId || (items[0]?.contractId);
- if (!targetContractId) throw new Error('Nenhum contrato vinculado identificado para comparação.');
+ if (!targetContractId) throw new ErroDeNegocio('Este veículo não tem contrato vinculado para comparar.');
  const data = await VehicleInspectionClient.getComparison(targetContractId);
  setComparisonData(data);
  setComparatorOpen(true);
  } catch (e) {
- setError(e instanceof Error ? e.message : 'Falha ao carregar comparador de vistoria.');
+ setError(messageForUser(e, 'Falha ao carregar comparador de vistoria.'));
  } finally {
  setComparatorLoading(false);
  }

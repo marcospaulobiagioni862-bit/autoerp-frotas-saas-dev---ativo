@@ -1,10 +1,12 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { ContractTemplate } from '../types/entities';
 import { runIdempotentMutation } from './idempotentMutation';
 
 export class ContractTemplateApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'ContractTemplateApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -38,13 +40,14 @@ function validateTemplate(value: unknown): ContractTemplate {
 
 async function apiError(response: Response): Promise<ContractTemplateApiError> {
   let message = `Contract template request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve status and fail closed.
   }
-  return new ContractTemplateApiError(response.status, message);
+  return new ContractTemplateApiError(response.status, message, exibivel);
 }
 
 async function itemRequest(url: string, init?: RequestInit): Promise<ContractTemplate> {

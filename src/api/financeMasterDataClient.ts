@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 import { isFinancialDreGroup, type FinancialDreGroup } from '../shared/utils/financialDreGroups';
 export interface FinanceMasterAccount {
   id: string;
@@ -56,8 +57,9 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Finance master-data request failed (${response.status})`;
-    try { const payload = record(await response.json()); if (typeof payload.error === 'string') message = payload.error; } catch { /* fail closed */ }
-    throw new Error(message);
+    let exibivel = false;
+    try { const payload = record(await response.json()); if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; } } catch { /* fail closed */ }
+    throw markBusinessError(new Error(message), exibivel);
   }
   return response.json();
 }

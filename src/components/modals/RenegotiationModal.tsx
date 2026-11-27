@@ -1,3 +1,4 @@
+import { ErroDeNegocio, messageForUser } from '../../api/apiErrorPresentation';
 import React, { useId, useState } from 'react';
 import { AccountReceivable } from '../../types/entities';
 import { X, RefreshCw, AlertCircle } from 'lucide-react';
@@ -52,7 +53,7 @@ export const RenegotiationModal: React.FC<RenegotiationModalProps> = ({ isOpen, 
 
  const categoryId = receivables[0]?.categoryId?.trim();
  if (!categoryId) {
- throw new Error('A categoria financeira canônica do título é obrigatória para renegociar.');
+ throw new ErroDeNegocio('Confirme a categoria financeira do título antes de renegociar.');
  }
 
  await FinanceRenegotiationClient.renegotiateReceivables({
@@ -68,7 +69,7 @@ export const RenegotiationModal: React.FC<RenegotiationModalProps> = ({ isOpen, 
  onSuccess();
  onClose();
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Erro ao renegociar títulos.');
+ setError(messageForUser(err, 'Erro ao renegociar títulos.'));
  } finally {
  setIsSubmitting(false);
  }

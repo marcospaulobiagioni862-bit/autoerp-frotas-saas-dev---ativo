@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export type NotificationSeverity = 'INFO' | 'WARNING' | 'DANGER' | 'SUCCESS';
 
 export interface NotificationItem {
@@ -18,9 +19,10 @@ export interface NotificationItem {
 }
 
 export class NotificationApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'NotificationApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -45,8 +47,9 @@ async function request(path: string, init?: RequestInit): Promise<JsonRecord> {
   const response = await fetch(path, { credentials: 'include', ...init });
   if (!response.ok) {
     let message = `Notification request failed (${response.status})`;
-    try { const payload = asRecord(await response.json()); if (typeof payload.error === 'string') message = payload.error; } catch {}
-    throw new NotificationApiError(response.status, message);
+    let exibivel = false;
+    try { const payload = asRecord(await response.json()); if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; } } catch {}
+    throw new NotificationApiError(response.status, message, exibivel);
   }
   return asRecord(await response.json());
 }

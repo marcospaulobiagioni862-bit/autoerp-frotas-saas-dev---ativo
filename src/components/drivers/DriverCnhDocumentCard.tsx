@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, Download, Eye, FileText } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -49,7 +50,7 @@ export function DriverCnhDocumentCard({ driverId, refreshKey }: DriverCnhDocumen
  setDriver(loadedDriver);
  })
  .catch((err: unknown) => {
- if (!cancelled) setError(err instanceof Error ? err.message : 'Não foi possível carregar a CNH.');
+ if (!cancelled) setError(messageForUser(err, 'Não foi possível carregar a CNH.'));
  })
  .finally(() => {
  if (!cancelled) setLoading(false);
@@ -71,7 +72,7 @@ export function DriverCnhDocumentCard({ driverId, refreshKey }: DriverCnhDocumen
  return URL.createObjectURL(blob);
  });
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Não foi possível abrir a CNH.');
+ setError(messageForUser(err, 'Não foi possível abrir a CNH.'));
  }
  };
 
@@ -89,7 +90,7 @@ export function DriverCnhDocumentCard({ driverId, refreshKey }: DriverCnhDocumen
  anchor.remove();
  URL.revokeObjectURL(url);
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Não foi possível baixar a CNH.');
+ setError(messageForUser(err, 'Não foi possível baixar a CNH.'));
  }
  };
 

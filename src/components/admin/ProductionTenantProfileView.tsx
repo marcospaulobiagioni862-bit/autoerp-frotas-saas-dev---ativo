@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Building2, RefreshCw, Save, ShieldCheck } from 'lucide-react';
 import {
@@ -39,7 +40,7 @@ export const ProductionTenantProfileView: React.FC = () => {
  } catch (cause) {
  setProfile(null);
  setForm(null);
- setError(cause instanceof Error ? cause.message : 'Falha ao carregar dados da empresa.');
+ setError(messageForUser(cause, 'Falha ao carregar dados da empresa.'));
  } finally {
  setLoading(false);
  }
@@ -99,7 +100,7 @@ export const ProductionTenantProfileView: React.FC = () => {
  setForm(formFrom(updated));
  setMessage('Dados da empresa atualizados. A alteração ficou registrada no histórico.');
  } catch (cause) {
- setError(cause instanceof Error ? cause.message : 'Falha ao atualizar dados da empresa.');
+ setError(messageForUser(cause, 'Falha ao atualizar dados da empresa.'));
  } finally {
  setSaving(false);
  }

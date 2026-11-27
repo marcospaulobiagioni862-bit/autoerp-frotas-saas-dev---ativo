@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
 import type { FinancialTransaction } from '../../types/entities';
 import { formatDateBR } from '../../shared/utils/date';
@@ -80,7 +81,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenTransf
  setAccounts([]);
  setPaymentMethods([]);
  setTransactions([]);
- setMessage(err instanceof Error ? err.message : 'Erro ao carregar extrato financeiro.');
+ setMessage(messageForUser(err, 'Erro ao carregar extrato financeiro.'));
  } finally {
  setLoading(false);
  }
@@ -112,7 +113,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ onOpenTransf
  } catch (err) {
  // Keep target + command key intact so an uncertain network retry converges
  // to the same authoritative reversal instead of creating a new command.
- alert(err instanceof Error ? err.message : 'Erro ao realizar estorno');
+ alert(messageForUser(err, 'Erro ao realizar estorno'));
  }
  };
 

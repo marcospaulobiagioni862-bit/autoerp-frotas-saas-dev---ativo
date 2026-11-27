@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { requestGuardedClose } from '../../app/unsavedChangesAuthority';
 import React,{useEffect,useMemo,useState}from'react';
 import { Sparkles,ShieldCheck } from 'lucide-react';
@@ -77,7 +78,7 @@ export const InsuranceAiIntakeModal:React.FC<Props>=({isOpen,vehicles,onClose,on
  try{
  const created=await DocumentAiClient.create({attachmentId:attachment.id,idempotencyKey:`insurance-ai:${attachment.id}`});
  setExtraction(created);
- }catch(err:unknown){setError(err instanceof Error?err.message:'Não foi possível iniciar a leitura da apólice.');}
+ }catch(err:unknown){setError(messageForUser(err, 'Não foi possível iniciar a leitura da apólice.'));}
  finally{setBusy(false);}
  };
 
@@ -94,7 +95,7 @@ export const InsuranceAiIntakeModal:React.FC<Props>=({isOpen,vehicles,onClose,on
  const merged={...extraction.proposedFields,...corrections};
  onUseDraft(mapDraft(merged,vehicleId,attachmentId));
  onClose();
- }catch(err:unknown){setError(err instanceof Error?err.message:'Não foi possível aprovar os dados da apólice.');}
+ }catch(err:unknown){setError(messageForUser(err, 'Não foi possível aprovar os dados da apólice.'));}
  finally{setBusy(false);}
  };
 

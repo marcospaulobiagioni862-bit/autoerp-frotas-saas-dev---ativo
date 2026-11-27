@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Landmark, RefreshCw, Search, Upload, Unlink, Link2, Ban } from 'lucide-react';
 import { BankReconciliationClient, type BankStatementDirection, type BankStatementEntry, type BankStatementStatus, type ReconciliationSuggestion } from '../../api/bankReconciliationClient';
@@ -74,7 +75,7 @@ export const BankReconciliationView: React.FC = () => {
  setEntries([]);
  setSuggestions([]);
  setCandidateSelection({});
- setMessage(error instanceof Error ? error.message : 'Não foi possível carregar a conciliação bancária.');
+ setMessage(messageForUser(error, 'Não foi possível carregar a conciliação bancária.'));
  } finally {
  setLoading(false);
  }
@@ -100,7 +101,7 @@ export const BankReconciliationView: React.FC = () => {
  setEntries([]);
  setSuggestions([]);
  setCandidateSelection({});
- setMessage(error instanceof Error ? error.message : 'Não foi possível atualizar a conciliação bancária.');
+ setMessage(messageForUser(error, 'Não foi possível atualizar a conciliação bancária.'));
  }).finally(() => { if (active) setLoading(false); });
  return () => { active = false; };
  }, [accountId, status]);
@@ -138,7 +139,7 @@ export const BankReconciliationView: React.FC = () => {
  setImportExternalId('');
  await refresh();
  } catch (error) {
- setMessage(error instanceof Error ? error.message : 'Falha ao importar lançamento bancário.');
+ setMessage(messageForUser(error, 'Falha ao importar lançamento bancário.'));
  } finally { setBusyId(null); }
  };
 
@@ -155,7 +156,7 @@ export const BankReconciliationView: React.FC = () => {
  setMessage(action === 'MATCH' ? 'Lançamento conciliado.' : action === 'UNMATCH' ? 'Conciliação desfeita.' : 'Lançamento ignorado.');
  await refresh();
  } catch (error) {
- setMessage(error instanceof Error ? error.message : 'Operação de conciliação falhou.');
+ setMessage(messageForUser(error, 'Operação de conciliação falhou.'));
  } finally { setBusyId(null); }
  };
 

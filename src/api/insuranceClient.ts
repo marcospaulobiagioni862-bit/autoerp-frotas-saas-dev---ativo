@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { Insurance } from '../types/entities';
 import { cachedRead, invalidateCache } from './requestCache';
 
@@ -11,7 +12,7 @@ export interface CreateInsuranceRequest{
 async function request(path:string,init?:RequestInit):Promise<any>{
   const response=await fetch(path,{credentials:'include',...init,headers:{'content-type':'application/json',...(init?.headers||{})}});
   let body:any={};try{body=await response.json();}catch{body={};}
-  if(!response.ok)throw new Error(typeof body?.error==='string'?body.error:`Insurance request failed (${response.status})`);
+  if(!response.ok)throw markBusinessError(new Error(typeof body?.error==='string'?body.error:`Insurance request failed (${response.status})`),body?.exibivel===true);
   return body;
 }
 function assertInsurance(value:any):Insurance{

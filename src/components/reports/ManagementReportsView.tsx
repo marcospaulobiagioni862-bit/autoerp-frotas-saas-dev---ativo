@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
  VehicleRepository,
@@ -134,7 +135,7 @@ export const ManagementReportsView: React.FC<ManagementReportsViewProps> = ({
  setAssistantSuggestion(result.item);
  } catch (error) {
  setAssistantSuggestion(null);
- setAssistantError(error instanceof Error ? error.message : 'O preenchimento assistido falhou de forma segura.');
+ setAssistantError(messageForUser(error, 'O preenchimento assistido falhou de forma segura.'));
  } finally {
  setAssistantLoadingTargetId(null);
  }
@@ -149,7 +150,7 @@ export const ManagementReportsView: React.FC<ManagementReportsViewProps> = ({
  setAssistantSuggestion(result.item);
  } catch (error) {
  setAssistantSuggestion(null);
- setAssistantError(error instanceof Error ? error.message : 'O preenchimento assistido falhou de forma segura.');
+ setAssistantError(messageForUser(error, 'O preenchimento assistido falhou de forma segura.'));
  } finally {
  setAssistantLoadingTargetId(null);
  }
@@ -169,7 +170,7 @@ export const ManagementReportsView: React.FC<ManagementReportsViewProps> = ({
  });
  setAssistantSuggestion(item);
  } catch (error) {
- setAssistantError(error instanceof Error ? error.message : 'A revisão falhou de forma segura.');
+ setAssistantError(messageForUser(error, 'A revisão falhou de forma segura.'));
  } finally {
  setAssistantReviewing(false);
  }

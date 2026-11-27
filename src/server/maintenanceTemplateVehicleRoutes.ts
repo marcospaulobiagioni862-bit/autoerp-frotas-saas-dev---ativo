@@ -69,7 +69,7 @@ export function registerMaintenanceTemplateVehicleRoutes(app: Express): void {
         return;
       }
       if (error instanceof MaintenanceTemplateNotFoundError) {
-        res.status(404).json({ error: 'Preventive maintenance template not found or inactive' });
+        res.status(404).json({ error: 'Modelo de manutenção preventiva não encontrado ou inativo.' });
         return;
       }
       console.error('AUTOERP_PREVENTIVE_VEHICLE_TEMPLATE_FAILURE', error);

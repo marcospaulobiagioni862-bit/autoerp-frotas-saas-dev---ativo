@@ -1,3 +1,4 @@
+import { ErroDeNegocio, messageForUser } from '../../api/apiErrorPresentation';
 import { requestGuardedClose, UNSAVED_CHANGES_MESSAGE } from '../../app/unsavedChangesAuthority';
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import { lookupCepAddress } from '../../utils/cepLookup';
@@ -357,7 +358,7 @@ export const DriverFormModal: React.FC<DriverFormModalProps> = ({ isOpen, onClos
  }
  if (cnhIntakeId && driverId) {
  const promotion = await DriverDocumentIntakeClient.promote(cnhIntakeId, driverId);
- if (promotion.driverId !== driverId) throw new Error('A CNH não foi vinculada ao motorista. Tente concluir o vínculo novamente.');
+ if (promotion.driverId !== driverId) throw new ErroDeNegocio('A CNH não foi vinculada ao motorista. Tente concluir o vínculo novamente.');
  }
  if (profilePhoto && !profilePhotoUploaded) {
  if (!driverId) throw new Error('O cadastro do motorista precisa existir antes de salvar a foto.');
@@ -367,7 +368,7 @@ export const DriverFormModal: React.FC<DriverFormModalProps> = ({ isOpen, onClos
  formDraft.clear();
  setHasUserChanges(false);
  await onSuccess(); setSuccessMessage(isCnhCompletion ? 'Cadastro concluído com sucesso. A CNH permanece salva em CNH & Documentos.' : 'Cadastro salvo com sucesso.'); window.setTimeout(() => onClose(), 1100);
- } catch (err: unknown) { setErrorMessage(err instanceof Error ? err.message : 'Ocorreu um erro ao salvar os dados do motorista.'); }
+ } catch (err: unknown) { setErrorMessage(messageForUser(err, 'Ocorreu um erro ao salvar os dados do motorista.')); }
  finally { setLoading(false); }
  };
 

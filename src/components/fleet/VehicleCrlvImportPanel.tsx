@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { FileUpload } from '../documents/FileUpload';
@@ -106,7 +107,7 @@ export const VehicleCrlvImportPanel: React.FC<VehicleCrlvImportPanelProps> = ({ 
  setVehicle(null);
  setHasCrlvAttachment(false);
  setApprovedExtraction(null);
- setReviewError(error instanceof Error ? error.message : 'Não foi possível carregar a revisão do CRLV.');
+ setReviewError(messageForUser(error, 'Não foi possível carregar a revisão do CRLV.'));
  }
  })
  .finally(() => {
@@ -182,7 +183,7 @@ export const VehicleCrlvImportPanel: React.FC<VehicleCrlvImportPanelProps> = ({ 
  setSelectedFields(new Set());
  setApplyNotice(`${result.appliedFields.length} campo(s) copiado(s) do CRLV para o cadastro do veículo.`);
  } catch (error) {
- setReviewError(error instanceof Error ? error.message : 'Não foi possível copiar os dados do CRLV.');
+ setReviewError(messageForUser(error, 'Não foi possível copiar os dados do CRLV.'));
  } finally {
  setApplying(false);
  }

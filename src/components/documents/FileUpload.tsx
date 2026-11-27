@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState, useRef } from 'react';
 import { UploadCloud, AlertCircle, X, FileText } from 'lucide-react';
 import { AttachmentClient, type AttachmentUploadInput } from '../../api/attachmentClient';
@@ -127,7 +128,7 @@ export function FileUpload({
  onUploadComplete?.(attachment);
  }
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Erro no upload.');
+ setError(messageForUser(err, 'Erro no upload.'));
  } finally {
  setIsUploading(false);
  setIsDragging(false);

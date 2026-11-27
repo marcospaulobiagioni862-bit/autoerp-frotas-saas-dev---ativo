@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import type { Vehicle } from '../../types/entities';
@@ -33,7 +34,7 @@ export const VehicleArchiveModal: React.FC<VehicleArchiveModalProps> = ({ isOpen
  await onSuccess();
  onClose();
  } catch (err: any) {
- setError(err.message || 'Não foi possível arquivar o veículo.');
+ setError(messageForUser(err, 'Não foi possível arquivar o veículo.'));
  } finally {
  setLoading(false);
  }

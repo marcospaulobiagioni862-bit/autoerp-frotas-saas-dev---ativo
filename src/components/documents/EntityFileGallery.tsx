@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React,{useEffect,useMemo,useState} from 'react';
 import type {FileAttachment} from '../../types/entities';
 import {AttachmentClient} from '../../api/attachmentClient';
@@ -55,7 +56,7 @@ export function EntityFileGallery({entityType,entityId}:{entityType:RootEntityTy
  const[uploadKind,setUploadKind]=useState<UploadKind>('DOCUMENT');
  const[uploadOpen,setUploadOpen]=useState(false);
 
- const load=async()=>{setLoading(true);setError(null);try{setItems(await AttachmentClient.listEntityGallery(entityType,entityId));}catch(err){setError(err instanceof Error?err.message:'Falha ao carregar arquivos relacionados.');setItems([]);}finally{setLoading(false);}};
+ const load=async()=>{setLoading(true);setError(null);try{setItems(await AttachmentClient.listEntityGallery(entityType,entityId));}catch(err){setError(messageForUser(err, 'Falha ao carregar arquivos relacionados.'));setItems([]);}finally{setLoading(false);}};
  useEffect(()=>{void load();},[entityType,entityId]);
 
  const availableOrigins=useMemo(()=>{

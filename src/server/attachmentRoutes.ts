@@ -273,7 +273,7 @@ export function registerAttachmentRoutes(app:Express,storage:AttachmentByteStora
       if(entityType==='ContractTemplate'&&mimeType!=='application/pdf'&&mimeType!==DOCX_MIME)throw new AttachmentValidationError('Contract template source must be PDF or DOCX');
       if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new AttachmentValidationError('Empty file');
       const maxAllowedBytes=(canonicalMimeType(mimeType)==='video/mp4')?MAX_VIDEO_ATTACHMENT_BYTES:MAX_ATTACHMENT_BYTES;
-      if(req.body.length>maxAllowedBytes){res.status(413).json({error:'Attachment too large'});return;}
+      if(req.body.length>maxAllowedBytes){res.status(413).json({error:'O arquivo passa do tamanho máximo permitido.'});return;}
       const detected=detectedMimeType(req.body);if(!detected||detected!==canonicalMimeType(mimeType))throw new AttachmentValidationError('File signature does not match mime type');
       await UnitOfWork.run(principal.companyId,async tx=>{
         await validateEntity(tx,principal,entityType,entityId,true);

@@ -1,9 +1,11 @@
+import { markBusinessError, readErrorResponse } from './apiErrorPresentation';
 import type { FileAttachment } from '../types/entities';
 
 export class AttachmentApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'AttachmentApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -41,14 +43,10 @@ function validateAttachment(value: unknown): FileAttachment {
 }
 
 async function apiError(response: Response, operation: string): Promise<AttachmentApiError> {
-  let detail = `requisição falhou (${response.status})`;
-  try {
-    const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') detail = payload.error;
-  } catch {
-    // Fail closed with status if body is not JSON.
-  }
-  return new AttachmentApiError(response.status, `${operation}: ${detail}`);
+  const { message, exibivel } = await readErrorResponse(response, `requisição falhou (${response.status})`);
+  // Mensagem declarada vai limpa para a tela; sem declaracao o prefixo da
+  // operacao fica junto, porque o destino dela e o console e nao o usuario.
+  return new AttachmentApiError(response.status, exibivel ? message : `${operation}: ${message}`, exibivel);
 }
 
 export interface AttachmentUploadInput {

@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CalendarRange, LockKeyhole, RefreshCw, UnlockKeyhole } from 'lucide-react';
 import { FinancePeriodApiError, FinancePeriodClient } from '../../api/financePeriodClient';
@@ -46,7 +47,7 @@ export const FinancialPeriodsView: React.FC = () => {
  try {
  setPeriods(await FinancePeriodClient.list());
  } catch (err) {
- const text = err instanceof FinancePeriodApiError ? err.message : 'Não foi possível carregar os períodos financeiros.';
+ const text = messageForUser(err, 'Não foi possível carregar os períodos financeiros.');
  setError(text);
  setPeriods([]);
  } finally {
@@ -72,7 +73,7 @@ export const FinancialPeriodsView: React.FC = () => {
  setMessage(`Período ${period.startDate} a ${period.endDate} fechado com sucesso.`);
  await loadPeriods();
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Falha ao fechar o período financeiro.');
+ setError(messageForUser(err, 'Falha ao fechar o período financeiro.'));
  } finally {
  setSubmitting(false);
  }
@@ -95,7 +96,7 @@ export const FinancialPeriodsView: React.FC = () => {
  setReopenReason('');
  await loadPeriods();
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Falha ao reabrir o período financeiro.');
+ setError(messageForUser(err, 'Falha ao reabrir o período financeiro.'));
  } finally {
  setSubmitting(false);
  }

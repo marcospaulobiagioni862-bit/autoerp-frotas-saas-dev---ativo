@@ -1,7 +1,10 @@
+import { markBusinessError } from './apiErrorPresentation';
 import { DriverHealthAndEmergency } from '../types/entities';
 
 export class DriverHealthApiError extends Error {
-  constructor(public readonly status: number, message: string) { super(message); this.name = 'DriverHealthApiError'; }
+  constructor(public readonly status: number, message: string, exibivel: boolean) { super(message); this.name = 'DriverHealthApiError';
+    markBusinessError(this, exibivel);
+  }
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -19,8 +22,9 @@ function validateHealth(value: unknown): DriverHealthAndEmergency {
 
 async function apiError(response: Response): Promise<DriverHealthApiError> {
   let message=`Driver health request failed (${response.status})`;
-  try { const body=asObject(await response.json()); if (typeof body.error==='string') message=body.error; } catch {}
-  return new DriverHealthApiError(response.status,message);
+  let exibivel = false;
+  try { const body=asObject(await response.json()); if (typeof body.error === 'string') { message = body.error; exibivel = body.exibivel === true; } } catch {}
+  return new DriverHealthApiError(response.status,message, exibivel);
 }
 
 export class DriverHealthClient {

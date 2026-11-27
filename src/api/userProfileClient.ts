@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export interface UserProfileDto {
   id: string;
   name: string;
@@ -32,13 +33,14 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Falha na requisição (${response.status})`;
+    let exibivel = false;
     try {
       const payload = record(await response.json());
-      if (typeof payload.error === 'string') message = payload.error;
+      if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed
     }
-    throw new Error(message);
+    throw markBusinessError(new Error(message), exibivel);
   }
   return response.json();
 }

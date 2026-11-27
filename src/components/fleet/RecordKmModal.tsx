@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { Vehicle } from '../../types/entities';
 import { VehicleClient } from '../../api/vehicleClient';
@@ -49,7 +50,7 @@ export const RecordKmModal: React.FC<RecordKmModalProps> = ({
  onSuccess();
  onClose();
  } catch (err: any) {
- setError(err.message || 'Erro ao atualizar odômetro.');
+ setError(messageForUser(err, 'Erro ao atualizar odômetro.'));
  } finally {
  setLoading(false);
  }

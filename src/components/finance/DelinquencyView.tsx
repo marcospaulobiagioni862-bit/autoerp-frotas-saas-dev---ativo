@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CalendarRange } from 'lucide-react';
 import { FinanceOverdueClient, type AgingObligationType, type AgingReportView, type DelinquentReceivableView } from '../../api/financeOverdueClient';
@@ -36,7 +37,7 @@ export const DelinquencyView: React.FC = () => {
  } catch (err) {
  if (active) {
  setItems([]); setAging(emptyAging);
- setError(err instanceof Error ? err.message : 'Não foi possível carregar a inadimplência autoritativa.');
+ setError(messageForUser(err, 'Não foi possível carregar a inadimplência autoritativa.'));
  }
  } finally { if (active) setLoading(false); }
  };

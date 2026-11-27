@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { isDateOverdue } from '../../shared/utils/date';
 import { requestGuardedClose } from '../../app/unsavedChangesAuthority';
 import React, { useEffect, useState } from 'react';
@@ -84,7 +85,7 @@ export const FinancialObligationDetailsModal: React.FC<FinancialObligationDetail
  setWaFeedback('Link do WhatsApp gerado e registrado no sistema com sucesso.');
  } catch (err) {
  if (isAuthenticationExpiredError(err)) return;
- setWaFeedback(err instanceof Error ? err.message : 'Falha ao gerar link do WhatsApp.');
+ setWaFeedback(messageForUser(err, 'Falha ao gerar link do WhatsApp.'));
  } finally {
  setWaLoading(false);
  }

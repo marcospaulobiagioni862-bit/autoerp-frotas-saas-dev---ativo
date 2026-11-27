@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React,{useEffect,useRef,useState} from 'react';
 import { AlertCircle,CheckCircle2,RefreshCw,Sparkles } from 'lucide-react';
 import { VehicleDocumentIntakeClient,type VehicleIntakeDocumentType } from '../../api/vehicleDocumentIntakeClient';
@@ -87,7 +88,7 @@ export function VehicleDocumentIntakeModal({isOpen,onClose,onCreated,onManualReq
  }
  })
  .catch(err=>{
- if(!cancelled)setError(err instanceof Error?err.message:'Não foi possível conferir se o veículo já existe.');
+ if(!cancelled)setError(messageForUser(err, 'Não foi possível conferir se o veículo já existe.'));
  })
  .finally(()=>{if(!cancelled)setCheckingIdentity(false);});
  },250);
@@ -99,7 +100,7 @@ export function VehicleDocumentIntakeModal({isOpen,onClose,onCreated,onManualReq
  try{
  const intake=await VehicleDocumentIntakeClient.create(`vehicle-ui-${crypto.randomUUID()}`,documentType);
  setIntakeId(intake.id);setMessage('Intake criado. Anexe o documento para iniciar a leitura.');
- }catch(e){setError(e instanceof Error?e.message:'Falha ao iniciar cadastro por IA.');}
+ }catch(e){setError(messageForUser(e, 'Falha ao iniciar cadastro por IA.'));}
  finally{setBusy(false);}
  };
 
@@ -127,7 +128,7 @@ export function VehicleDocumentIntakeModal({isOpen,onClose,onCreated,onManualReq
  await VehicleDocumentIntakeClient.analyze(intakeId);
  setMessage('Leitura solicitada. O status será atualizado automaticamente; use Atualizar análise apenas se quiser consultar manualmente agora.');
  await refresh();
- }catch(e){setError(e instanceof Error?e.message:'Falha ao solicitar análise.');}
+ }catch(e){setError(messageForUser(e, 'Falha ao solicitar análise.'));}
  finally{setBusy(false);}
  };
 
@@ -143,7 +144,7 @@ export function VehicleDocumentIntakeModal({isOpen,onClose,onCreated,onManualReq
  setExtraction(reviewed);
  if(decision==='REJECT'){setMessage('Leitura rejeitada. Nenhum veículo foi criado.');return;}
  setMessage('Dados do documento confirmados. Complete agora os dados operacionais e financeiros obrigatórios antes de criar o veículo.');
- }catch(e){setError(e instanceof Error?e.message:'Falha na revisão.');}
+ }catch(e){setError(messageForUser(e, 'Falha na revisão.'));}
  finally{setBusy(false);}
  };
 
@@ -198,7 +199,7 @@ export function VehicleDocumentIntakeModal({isOpen,onClose,onCreated,onManualReq
  reset();
  onClose();
  }catch(e){
- const detail=e instanceof Error?e.message:'Falha ao criar veículo a partir do documento aprovado.';
+ const detail=messageForUser(e, 'Falha ao criar veículo a partir do documento aprovado.');
  setError(detail==='Vehicle document intake conflict'?'Não foi possível concluir: o documento já foi consumido ou os identificadores já pertencem a outro veículo. Atualize a lista e confira o cadastro existente.':detail);
  }finally{materializingRef.current=false;setBusy(false);}
  };
@@ -215,7 +216,7 @@ export function VehicleDocumentIntakeModal({isOpen,onClose,onCreated,onManualReq
  const retried=await DocumentAiClient.retry(extraction.id);
  setExtraction(retried);
  setMessage('Nova tentativa solicitada. O status será atualizado automaticamente.');
- }catch(e){setError(e instanceof Error?e.message:'Falha ao solicitar nova tentativa da análise.');}
+ }catch(e){setError(messageForUser(e, 'Falha ao solicitar nova tentativa da análise.'));}
  finally{setBusy(false);}
  };
 

@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Download, FileSignature, FileText, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -56,7 +57,7 @@ export const ContractExecutionPanel: React.FC<ContractExecutionPanelProps> = ({ 
  setArtifacts(nextArtifacts);
  setTemplate(nextTemplate);
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Erro ao carregar execução do contrato.');
+ setError(messageForUser(caught, 'Erro ao carregar execução do contrato.'));
  }
  };
 
@@ -85,7 +86,7 @@ export const ContractExecutionPanel: React.FC<ContractExecutionPanelProps> = ({ 
  await load();
  await onChanged();
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Falha na execução do contrato.');
+ setError(messageForUser(caught, 'Falha na execução do contrato.'));
  } finally {
  setLoading(false);
  }
@@ -130,7 +131,7 @@ export const ContractExecutionPanel: React.FC<ContractExecutionPanelProps> = ({ 
  window.open(url, '_blank', 'noopener,noreferrer');
  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Não foi possível abrir o documento do contrato.');
+ setError(messageForUser(err, 'Não foi possível abrir o documento do contrato.'));
  }
  };
 
@@ -149,7 +150,7 @@ export const ContractExecutionPanel: React.FC<ContractExecutionPanelProps> = ({ 
  alert(`Link do contrato gerado:\n${res.publicPdfUrl}\n\nO motorista não possui telefone válido com DDD cadastrado para abertura direta do WhatsApp.`);
  }
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Falha ao gerar link para o WhatsApp.');
+ setError(messageForUser(err, 'Falha ao gerar link para o WhatsApp.'));
  }
  };
 

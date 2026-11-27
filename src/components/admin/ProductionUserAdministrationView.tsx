@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Building2, LockKeyhole, Pencil, RefreshCw, Shield, ShieldCheck, UserPlus, Users } from 'lucide-react';
 import { AdminUserClient, type AdminUserDto } from '../../api/adminUserClient';
@@ -27,7 +28,7 @@ export const ProductionUserAdministrationView: React.FC = () => {
  setUsers(await AdminUserClient.listUsers());
  } catch (cause) {
  setUsers([]);
- setError(cause instanceof Error ? cause.message : 'Falha ao carregar usuários.');
+ setError(messageForUser(cause, 'Falha ao carregar usuários.'));
  } finally {
  setLoading(false);
  }
@@ -46,7 +47,7 @@ export const ProductionUserAdministrationView: React.FC = () => {
  setUsers((current) => current.map((item) => (item.id === updated.id ? updated : item)));
  setMessage(`${updated.name}: ${updated.active ? 'ativo' : 'inativo'}.`);
  } catch (cause) {
- setError(cause instanceof Error ? cause.message : 'Falha ao atualizar usuário.');
+ setError(messageForUser(cause, 'Falha ao atualizar usuário.'));
  } finally {
  setMutatingId(null);
  }
