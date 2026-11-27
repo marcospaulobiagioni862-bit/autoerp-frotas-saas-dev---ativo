@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileCheck2 } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -28,7 +29,7 @@ export function MaintenanceCrlvHandoffPanel({ workOrderId }: { workOrderId: stri
  if (!cancelled) setAttachments(items);
  })
  .catch((error: unknown) => {
- if (!cancelled) setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Falha ao verificar anexos da OS.' });
+ if (!cancelled) setMessage({ kind: 'error', text: messageForUser(error, 'Falha ao verificar anexos da OS.') });
  })
  .finally(() => {
  if (!cancelled) setLoading(false);
@@ -50,7 +51,7 @@ export function MaintenanceCrlvHandoffPanel({ workOrderId }: { workOrderId: stri
  : 'CRLV reutilizado na ficha do veículo sem novo upload. Abra Veículos > Documentos para solicitar ou revisar a extração.',
  });
  } catch (error: unknown) {
- setMessage({ kind: 'error', text: error instanceof Error ? error.message : 'Falha ao reutilizar CRLV no veículo.' });
+ setMessage({ kind: 'error', text: messageForUser(error, 'Falha ao reutilizar CRLV no veículo.') });
  } finally {
  setBusyId(null);
  }

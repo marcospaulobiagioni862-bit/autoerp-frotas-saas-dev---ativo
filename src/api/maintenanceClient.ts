@@ -1,10 +1,12 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { Part, Supplier, WorkOrder, WorkOrderFinancialComponent, WorkOrderStatus } from '../types/entities';
 import { cachedRead, invalidateCache } from './requestCache';
 
 export class MaintenanceApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'MaintenanceApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -80,8 +82,9 @@ async function request(path: string, init?: RequestInit): Promise<JsonRecord> {
   const response = await fetch(path, { ...init, credentials:'include' });
   if (!response.ok) {
     let message=`Maintenance request failed (${response.status})`;
-    try { const payload=asRecord(await response.json()); if(typeof payload.error==='string'&&payload.error) message=payload.error; } catch {}
-    throw new MaintenanceApiError(response.status,message);
+    let exibivel = false;
+    try { const payload=asRecord(await response.json()); if (typeof payload.error === 'string'&&payload.error) { message = payload.error; exibivel = payload.exibivel === true; } } catch {}
+    throw new MaintenanceApiError(response.status,message, exibivel);
   }
   return asRecord(await response.json());
 }

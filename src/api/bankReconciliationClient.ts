@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export type BankStatementDirection = 'CREDIT' | 'DEBIT';
 export type BankStatementStatus = 'UNMATCHED' | 'SUGGESTED' | 'MATCHED' | 'IGNORED' | 'REVERSED';
 
@@ -50,9 +51,10 @@ export interface ImportBankStatementEntry {
 }
 
 export class BankReconciliationApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'BankReconciliationApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -135,13 +137,14 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Bank reconciliation request failed (${response.status})`;
+    let exibivel = false;
     try {
       const payload = record(await response.json());
-      if (typeof payload.error === 'string' && payload.error) message = payload.error;
+      if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed; never fall back to browser persistence.
     }
-    throw new BankReconciliationApiError(response.status, message);
+    throw new BankReconciliationApiError(response.status, message, exibivel);
   }
   return await response.json();
 }

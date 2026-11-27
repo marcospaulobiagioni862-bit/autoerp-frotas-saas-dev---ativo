@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import {
   AlertTriangle,
@@ -175,7 +176,7 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
       setCreatedUser(newUser);
       setStep('success');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Falha ao criar usuário.');
+      setError(messageForUser(cause, 'Falha ao criar usuário.'));
     } finally {
       setLoading(false);
     }

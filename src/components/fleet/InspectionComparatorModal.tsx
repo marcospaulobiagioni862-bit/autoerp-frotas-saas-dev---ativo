@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { VehicleInspectionClient, type InspectionComparisonPair, type InspectionPhotoSlotKey } from '../../api/vehicleInspectionClient';
 import { InspectionCarDamageDiagram } from './InspectionCarDamageDiagram';
@@ -94,7 +95,7 @@ export function InspectionComparatorModal({
  onSettle();
  }
  } catch (err) {
- setSettleError(err instanceof Error ? err.message : 'Falha ao processar acerto da vistoria.');
+ setSettleError(messageForUser(err, 'Falha ao processar acerto da vistoria.'));
  } finally {
  setSettling(false);
  }

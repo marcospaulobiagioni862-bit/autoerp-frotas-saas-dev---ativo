@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { TrafficTicketClient } from '../../api/trafficTicketClient';
 import { VehicleClient } from '../../api/vehicleClient';
@@ -34,7 +35,7 @@ export const TrafficTicketsManagement: React.FC<TrafficTicketsManagementProps> =
  const loadData=async()=>{setLoading(true);setError(null);try{
  const [tList,vList,dList]=await Promise.all([TrafficTicketClient.list(),VehicleClient.list(),DriverClient.list()]);
  setTickets([...tList].sort((a,b)=>b.infractionDate.localeCompare(a.infractionDate)));setVehicles(vList);setDrivers(dList);
- }catch(err){setError(err instanceof Error?err.message:'Erro ao carregar multas.');}finally{setLoading(false);}};
+ }catch(err){setError(messageForUser(err, 'Erro ao carregar multas.'));}finally{setLoading(false);}};
  useEffect(()=>{void loadData();},[]);
 
  const vehicleInfo=(id:string,plate?:string)=>{const v=id?vehicles.find(item=>item.id===id):undefined;return v?`${v.plate} (${v.brand} ${v.model})`:plate?`${plate} (fora da frota)`:(id||'Veículo não cadastrado');};

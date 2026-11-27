@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AttachmentClient } from '../../api/attachmentClient';
 import { ContractClient } from '../../api/contractClient';
@@ -59,16 +60,16 @@ export const TrafficTicketDetailsModal:React.FC<TrafficTicketDetailsModalProps>=
  ||allCategories.find(x=>normalized(x.name).includes('multa')&&(x.type==='EXPENSE'||x.type==='BOTH'))
  ||allCategories.find(x=>x.type==='EXPENSE'||x.type==='BOTH');
  if(inc)setIncomeCategory(current=>current||inc.id);if(exp)setNicCategory(current=>current||exp.id);
- }catch(err){setError(err instanceof Error?err.message:'Erro ao carregar multa.');setDetails(null);setIndication(null);}finally{setLoading(false);}};
+ }catch(err){setError(messageForUser(err, 'Erro ao carregar multa.'));setDetails(null);setIndication(null);}finally{setLoading(false);}};
  useEffect(()=>{if(isOpen&&ticketId)void load();else if(!isOpen){setDetails(null);setVehicle(null);setDriver(null);setContract(null);setIndication(null);setError(null);setSuccess(null);}},[isOpen,ticketId]);
 
- const run=async(task:()=>Promise<unknown>,message:string)=>{setActionLoading(true);setError(null);setSuccess(null);try{await task();setSuccess(message);await load();onRefresh();}catch(err){setError(err instanceof Error?err.message:'Operação falhou.');}finally{setActionLoading(false);}};
+ const run=async(task:()=>Promise<unknown>,message:string)=>{setActionLoading(true);setError(null);setSuccess(null);try{await task();setSuccess(message);await load();onRefresh();}catch(err){setError(messageForUser(err, 'Operação falhou.'));}finally{setActionLoading(false);}};
  const change=()=>run(()=>TrafficTicketClient.changeResponsibility(details!.item.id,{responsibility:newResponsibility,driverId:newResponsibility===TicketResponsibility.DRIVER?newDriverId||undefined:undefined,driverIncomeCategoryId:newResponsibility===TicketResponsibility.DRIVER?incomeCategory:undefined,nicExpenseCategoryId:newResponsibility===TicketResponsibility.UNIDENTIFIED?nicCategory:undefined,nicAmount:nicAmount?Number(nicAmount.replace(',','.')):undefined}),'Responsabilidade atualizada.');
  const advanceIndication=()=>{if(!details||!indication)return;const next=NEXT_INDICATION[indication.status];if(!next)return;void run(()=>TrafficTicketClient.updateDriverIndication(details.item.id,{status:next,indicationDeadline:indicationDeadline||undefined,notes:indicationNotes||undefined}),`Indicação atualizada: ${INDICATION_LABELS[next]}.`);};
  const prepareCommunication=()=>{if(!details)return;void run(()=>TrafficTicketClient.prepareDriverCommunication(details.item.id),'Comunicação preparada na fila segura do WhatsApp. Nenhuma mensagem foi enviada.');};
- const sendWaMeNotification=async()=>{if(!details?.item)return;setActionLoading(true);setError(null);try{const res=await WhatsappClient.getWaLink('TRAFFIC_TICKET',details.item.id);window.open(res.whatsappUrl,'_blank','noopener,noreferrer');setSuccess('Link do WhatsApp gerado com sucesso.');}catch(err){setError(err instanceof Error?err.message:'Falha ao gerar link do WhatsApp.');}finally{setActionLoading(false);}};
+ const sendWaMeNotification=async()=>{if(!details?.item)return;setActionLoading(true);setError(null);try{const res=await WhatsappClient.getWaLink('TRAFFIC_TICKET',details.item.id);window.open(res.whatsappUrl,'_blank','noopener,noreferrer');setSuccess('Link do WhatsApp gerado com sucesso.');}catch(err){setError(messageForUser(err, 'Falha ao gerar link do WhatsApp.'));}finally{setActionLoading(false);}};
  const createVehicleAction=()=>{if(!details)return;void run(()=>TrafficTicketClient.createVehicleOperationalAction(details.item.id,vehicleCause),'Pendência operacional do veículo registrada.');};
- const upload=async(event:React.ChangeEvent<HTMLInputElement>)=>{const file=event.target.files?.[0];if(!file||!details)return;setUploading(true);setError(null);try{await AttachmentClient.upload({entityType:'TrafficTicket' as any,entityId:details.item.id,documentType:'TRAFFIC_TICKET_NOTICE',fileName:file.name,mimeType:file.type,content:file});setAttachmentVersion(v=>v+1);setSuccess('Evidência anexada.');}catch(err){setError(err instanceof Error?err.message:'Falha no upload.');}finally{setUploading(false);event.target.value='';}};
+ const upload=async(event:React.ChangeEvent<HTMLInputElement>)=>{const file=event.target.files?.[0];if(!file||!details)return;setUploading(true);setError(null);try{await AttachmentClient.upload({entityType:'TrafficTicket' as any,entityId:details.item.id,documentType:'TRAFFIC_TICKET_NOTICE',fileName:file.name,mimeType:file.type,content:file});setAttachmentVersion(v=>v+1);setSuccess('Evidência anexada.');}catch(err){setError(messageForUser(err, 'Falha no upload.'));}finally{setUploading(false);event.target.value='';}};
 
  if(!isOpen)return null;
  const t=details?.item,f=details?.financial,nextIndication=indication?NEXT_INDICATION[indication.status]:undefined;

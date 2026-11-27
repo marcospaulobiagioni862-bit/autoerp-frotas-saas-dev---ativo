@@ -261,7 +261,7 @@ function sendError(res: Response, error: unknown): void {
     return;
   }
   if (error instanceof WhatsappConsentRequiredError) {
-    res.status(409).json({ error: 'Current WhatsApp consent required' });
+    res.status(409).json({ error: 'O motorista precisa ter dado consentimento no WhatsApp para receber esta mensagem.' });
     return;
   }
   console.error('AUTOERP_WHATSAPP_AUTHORITY_FAILURE', error);

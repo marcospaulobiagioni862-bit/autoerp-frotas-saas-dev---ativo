@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export type CreditCardStatementStatus = 'OPEN' | 'CLOSED' | 'PARTIALLY_PAID' | 'PAID';
 
 export interface CreditCardProfileSummary {
@@ -224,13 +225,14 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Credit-card request failed (${response.status})`;
+    let exibivel = false;
     try {
       const payload = record(await response.json());
-      if (typeof payload.error === 'string' && payload.error) message = payload.error;
+      if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed: do not replace server authority with browser persistence or guessed data.
     }
-    throw new Error(message);
+    throw markBusinessError(new Error(message), exibivel);
   }
   return await response.json();
 }

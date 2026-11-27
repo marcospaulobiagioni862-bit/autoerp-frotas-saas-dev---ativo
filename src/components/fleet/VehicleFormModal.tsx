@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { requestGuardedClose, UNSAVED_CHANGES_MESSAGE } from '../../app/unsavedChangesAuthority';
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import React, { useState, useEffect, useRef } from 'react';
@@ -306,7 +307,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
  onSuccess();
  onClose();
  } catch (err: any) {
- setErrorMessage(err.message || 'Erro ao salvar informações do veículo.');
+ setErrorMessage(messageForUser(err, 'Erro ao salvar informações do veículo.'));
  } finally {
  setLoading(false);
  }

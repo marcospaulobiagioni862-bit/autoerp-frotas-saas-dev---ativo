@@ -1,11 +1,13 @@
+import { markBusinessError } from './apiErrorPresentation';
 import { validateDocumentAlertSettings, type DocumentAlertSettings } from '../shared/utils/documentAlertSettings';
 import type { DocumentRecord, DocumentSubjectType } from '../types/entities';
 import { DocumentStatus } from '../types/enums';
 
 export class DocumentApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'DocumentApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -52,13 +54,14 @@ function validateDocument(value: unknown): DocumentRecord {
 
 async function apiError(response: Response): Promise<DocumentApiError> {
   let message = `Document request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Fail closed with status if the body is malformed.
   }
-  return new DocumentApiError(response.status, message);
+  return new DocumentApiError(response.status, message, exibivel);
 }
 
 async function jsonRequest(path: string, init?: RequestInit): Promise<JsonRecord> {
@@ -106,12 +109,12 @@ export interface VersionDocumentInput {
 export class DocumentClient {
   static async alertSettings(): Promise<DocumentAlertSettings> {
     const response = await fetch('/api/documents/alert-settings', { credentials: 'include' });
-    if (!response.ok) throw new DocumentApiError(response.status, 'Falha ao carregar prazos de alerta');
+    if (!response.ok) throw new DocumentApiError(response.status, 'Falha ao carregar prazos de alerta', true);
     return validateDocumentAlertSettings((await response.json()).settings);
   }
   static async updateAlertSettings(settings: DocumentAlertSettings): Promise<DocumentAlertSettings> {
     const response = await fetch('/api/documents/alert-settings', { credentials: 'include', method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(validateDocumentAlertSettings(settings)) });
-    if (!response.ok) throw new DocumentApiError(response.status, 'Falha ao salvar prazos de alerta');
+    if (!response.ok) throw new DocumentApiError(response.status, 'Falha ao salvar prazos de alerta', true);
     const saved = validateDocumentAlertSettings((await response.json()).settings);
     window.dispatchEvent(new Event('autoerp-document-alert-settings'));
     return saved;

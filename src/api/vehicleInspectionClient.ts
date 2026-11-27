@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export type VehicleInspectionType='ENTRY'|'EXIT';
 export type VehicleInspectionItemStatus='OK'|'ATTENTION'|'FAILED'|'NOT_APPLICABLE';
 export type VehicleInspectionResult='APPROVED'|'APPROVED_WITH_RESERVATIONS'|'FAILED'|'BLOCKED_FOR_RENTAL';
@@ -144,8 +145,9 @@ function validate(value:unknown):VehicleInspection{
 
 async function fail(response:Response):Promise<Error>{
   let message=`Vehicle inspection request failed (${response.status})`;
-  try{const p=record(await response.json());if(typeof p.error==='string')message=p.error;}catch{}
-  return new Error(message);
+  let exibivel = false;
+  try{const p=record(await response.json());if (typeof p.error === 'string') { message = p.error; exibivel = p.exibivel === true; }}catch{}
+  return markBusinessError(new Error(message), exibivel);
 }
 
 export class VehicleInspectionClient{

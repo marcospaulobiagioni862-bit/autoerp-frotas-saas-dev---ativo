@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { formatDateBR } from '../../shared/utils/date';
 import { settlementLocalDate } from './SettlementLateInterest';
 import React, { useId, useState, useEffect, useRef } from 'react';
@@ -84,7 +85,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, pay
  } catch (err) {
  setAccounts([]);
  setMethods([]);
- setError(err instanceof Error ? err.message : 'Erro ao carregar opções financeiras.');
+ setError(messageForUser(err, 'Erro ao carregar opções financeiras.'));
  }
  };
 
@@ -168,7 +169,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, pay
  setConfirmOpen(false);
  // Keep the key after an ambiguous failure so an unchanged retry cannot
  // debit the financial account twice.
- setError(err.message || 'Erro ao registrar o pagamento.');
+ setError(messageForUser(err, 'Erro ao registrar o pagamento.'));
  return;
  } finally {
  setIsSubmitting(false);

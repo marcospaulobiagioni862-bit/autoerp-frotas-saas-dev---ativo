@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React,{useEffect,useMemo,useState} from 'react';
 import {ClipboardCheck,RefreshCw} from 'lucide-react';
 import {VehicleClient} from '../../api/vehicleClient';
@@ -20,7 +21,7 @@ export function VehicleInspectionsView(){
  }catch(error){
  setVehicles([]);
  setSelectedVehicleId('');
- setError(error instanceof Error?error.message:'Falha ao carregar veículos para vistoria.');
+ setError(messageForUser(error, 'Falha ao carregar veículos para vistoria.'));
  }finally{setLoading(false);}
  };
 

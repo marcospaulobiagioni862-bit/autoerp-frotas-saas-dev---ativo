@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { OperationalAuthorityClient } from '../../api/operationalAuthorityClient';
@@ -50,7 +51,7 @@ export const OperationalIncidentCenterView:React.FC<OperationalIncidentCenterVie
  const [busyId,setBusyId]=useState<string|null>(null);
  const [form,setForm]=useState<{title:string;description:string;severity:IncidentSeverity;category:IncidentCategory}>({title:'',description:'',severity:'SEV2',category:'OPERATIONAL_ERROR'});
 
- const load=useCallback(async()=>{setLoading(true);setError(null);try{setItems(await OperationalAuthorityClient.listIncidents());}catch(err){setItems([]);setError(err instanceof Error?err.message:'Falha ao carregar incidentes');}finally{setLoading(false);}},[]);
+ const load=useCallback(async()=>{setLoading(true);setError(null);try{setItems(await OperationalAuthorityClient.listIncidents());}catch(err){setItems([]);setError(messageForUser(err, 'Falha ao carregar incidentes'));}finally{setLoading(false);}},[]);
  useEffect(()=>{void load();},[load]);
 
  const filtered=useMemo(()=>items.filter(item=>{
@@ -63,8 +64,8 @@ export const OperationalIncidentCenterView:React.FC<OperationalIncidentCenterVie
  const activeCount=items.filter(item=>ACTIVE.has(item.status)).length;
  const criticalCount=items.filter(item=>ACTIVE.has(item.status)&&['SEV0','SEV1'].includes(item.severity)).length;
 
- async function createIncident(event:React.FormEvent){event.preventDefault();setError(null);try{setBusyId('new');const created=await OperationalAuthorityClient.createIncident({title:form.title,description:form.description,severity:form.severity,priority:form.severity==='SEV0'?'P0':form.severity==='SEV1'?'P1':'P2',source:'MANUAL',category:form.category,impactDescription:form.description});setItems(current=>[created,...current]);setCreating(false);setForm({title:'',description:'',severity:'SEV2',category:'OPERATIONAL_ERROR'});}catch(err){setError(err instanceof Error?err.message:'Falha ao criar incidente');}finally{setBusyId(null);}}
- async function advance(item:ProductionIncident){const target=nextTransition(item.status);if(!target)return;setError(null);setBusyId(item.id);try{const updated=await OperationalAuthorityClient.transitionIncident(item.id,{status:target,comment:`${transitionLabel(item.status)} por ${user.name}`});setItems(current=>current.map(value=>value.id===updated.id?updated:value));}catch(err){setError(err instanceof Error?err.message:'Falha ao atualizar incidente');}finally{setBusyId(null);}}
+ async function createIncident(event:React.FormEvent){event.preventDefault();setError(null);try{setBusyId('new');const created=await OperationalAuthorityClient.createIncident({title:form.title,description:form.description,severity:form.severity,priority:form.severity==='SEV0'?'P0':form.severity==='SEV1'?'P1':'P2',source:'MANUAL',category:form.category,impactDescription:form.description});setItems(current=>[created,...current]);setCreating(false);setForm({title:'',description:'',severity:'SEV2',category:'OPERATIONAL_ERROR'});}catch(err){setError(messageForUser(err, 'Falha ao criar incidente'));}finally{setBusyId(null);}}
+ async function advance(item:ProductionIncident){const target=nextTransition(item.status);if(!target)return;setError(null);setBusyId(item.id);try{const updated=await OperationalAuthorityClient.transitionIncident(item.id,{status:target,comment:`${transitionLabel(item.status)} por ${user.name}`});setItems(current=>current.map(value=>value.id===updated.id?updated:value));}catch(err){setError(messageForUser(err, 'Falha ao atualizar incidente'));}finally{setBusyId(null);}}
 
  return <div className="space-y-6 p-6">
  <div className="flex flex-wrap items-start justify-between gap-4">

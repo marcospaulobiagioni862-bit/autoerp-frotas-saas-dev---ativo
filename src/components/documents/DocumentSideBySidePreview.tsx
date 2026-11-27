@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Loader2, Maximize2, Minus, Plus, RotateCcw, RotateCw } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -63,7 +64,7 @@ export const DocumentSideBySidePreview: React.FC<DocumentSideBySidePreviewProps>
         })
         .catch((err: unknown) => {
           if (!active) return;
-          setError(err instanceof Error ? err.message : 'Não foi possível carregar a pré-visualização do documento.');
+          setError(messageForUser(err, 'Não foi possível carregar a pré-visualização do documento.'));
           setLoading(false);
         });
 

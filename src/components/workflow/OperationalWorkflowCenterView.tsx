@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 // AutoERP Operational Workflow & Execution Control View (Phase 3.56)
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -133,7 +134,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  setMetrics(mData);
  setAuditLogs((aList || []).filter(a => a.companyId === companyId && (a.entityName === 'Task' || a.entityName === 'SLA' || a.entityName === 'PendingAction' || a.entityName === 'WorkflowService')));
  } catch (err: any) {
- setActionError(err.message || 'Erro ao carregar dados do Workflow');
+ setActionError(messageForUser(err, 'Erro ao carregar dados do Workflow'));
  } finally {
  setLoading(false);
  }
@@ -184,7 +185,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  setNewAssignee('');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -194,7 +195,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification(`Tarefa atribuída a ${assignee}`);
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -204,7 +205,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification('Tarefa iniciada');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -219,7 +220,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  setBlockReasonInput('');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -229,7 +230,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification('Tarefa desbloqueada');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -240,7 +241,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  setResolutionInput('');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -250,7 +251,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification('Tarefa validada e fechada');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -260,7 +261,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification('Tarefa reaberta');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -270,7 +271,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification('Tarefa cancelada');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -287,7 +288,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  setEvidenceContentInput('');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -297,7 +298,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification('Pendência convertida em Tarefa com sucesso');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -307,7 +308,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification(`Automação executada: ${res.pendenciesCreated} pendências, ${res.tasksCreated} tarefas criadas e ${res.slasUpdated} SLAs atualizados`);
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  }
  };
 
@@ -321,7 +322,7 @@ export const OperationalWorkflowCenterView: React.FC = () => {
  showNotification('Suíte de Testes da Fase 3.56 executada!');
  await loadData();
  } catch (err: any) {
- showNotification(err.message, true);
+ showNotification(messageForUser(err, 'Falha ao executar a operação.'), true);
  } finally {
  setTestRunning(false);
  }

@@ -147,7 +147,7 @@ export class AuthSessionTestRunner {
     });
 
     await run('AS06', 'Failed login never returns an authenticated user', async () => {
-      const client = createAuthSessionClient(async () => jsonResponse({ error: 'Invalid credentials' }, 401));
+      const client = createAuthSessionClient(async () => jsonResponse({ error: 'E-mail ou senha incorretos.' }, 401));
       await expectRejected(() => client.login({
         companyDocument: '123',
         email: 'missing@example.com',
@@ -214,7 +214,7 @@ export class AuthSessionTestRunner {
     await run('AS10', 'Authentication endpoint 401 is not reclassified as session expiry', async () => {
       let invalidations = 0;
       const sessionAwareFetch = createSessionAwareFetch(
-        async () => jsonResponse({ error: 'Invalid credentials' }, 401),
+        async () => jsonResponse({ error: 'E-mail ou senha incorretos.' }, 401),
         () => {
           invalidations += 1;
         }

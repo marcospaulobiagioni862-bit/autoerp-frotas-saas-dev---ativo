@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState, useMemo } from 'react';
 import {
   Folder,
@@ -76,7 +77,7 @@ export const VehicleDocumentFoldersModal: React.FC<VehicleDocumentFoldersModalPr
       const items = await AttachmentClient.listEntityGallery('Vehicle', vehicleId);
       setAttachments(items);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Falha ao carregar documentos do veículo.');
+      setError(messageForUser(err, 'Falha ao carregar documentos do veículo.'));
       setAttachments([]);
     } finally {
       setLoading(false);
@@ -110,7 +111,7 @@ export const VehicleDocumentFoldersModal: React.FC<VehicleDocumentFoldersModalPr
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Falha ao baixar anexo.');
+      alert(messageForUser(err, 'Falha ao baixar anexo.'));
     } finally {
       setActionLoading(null);
     }
@@ -123,7 +124,7 @@ export const VehicleDocumentFoldersModal: React.FC<VehicleDocumentFoldersModalPr
       await AttachmentClient.archive(attachment.id);
       await loadAttachments();
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Falha ao arquivar anexo.');
+      alert(messageForUser(err, 'Falha ao arquivar anexo.'));
     } finally {
       setActionLoading(null);
     }

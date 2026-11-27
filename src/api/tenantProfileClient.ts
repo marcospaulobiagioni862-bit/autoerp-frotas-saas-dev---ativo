@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export interface TenantProfileDto {
   companyId: string;
   companyName: string;
@@ -70,13 +71,14 @@ async function request(init?: RequestInit): Promise<unknown> {
   const response = await fetch('/api/admin/tenant-profile', { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Não foi possível concluir a solicitação do perfil da empresa (${response.status})`;
+    let exibivel = false;
     try {
       const payload = record(await response.json());
-      if (typeof payload.error === 'string') message = payload.error;
+      if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed: keep status-derived message.
     }
-    throw new Error(message);
+    throw markBusinessError(new Error(message), exibivel);
   }
   return response.json();
 }

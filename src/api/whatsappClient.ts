@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export type WhatsappConsentStatus = 'GRANTED' | 'REVOKED';
 export type WhatsappOutboxStatus = 'HELD_PROVIDER_DISABLED' | 'CANCELLED';
 
@@ -239,13 +240,14 @@ export function parseWhatsappTaskProposal(value: unknown): WhatsappTaskProposal 
 
 async function responseError(response: Response): Promise<Error> {
   let message = `Não foi possível concluir a ação de comunicação (${response.status}).`;
+  let exibivel = false;
   try {
-    const payload = exactRecord(await response.json(), ['error']);
-    if (typeof payload.error === 'string') message = payload.error;
+    const payload = exactRecord(await response.json(), ['error', 'exibivel']);
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve the status-only message for malformed failures.
   }
-  return new Error(message);
+  return markBusinessError(new Error(message), exibivel);
 }
 
 export class WhatsappClient {

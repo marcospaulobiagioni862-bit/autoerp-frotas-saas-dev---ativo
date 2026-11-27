@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { requestGuardedClose } from '../../app/unsavedChangesAuthority';
 import React, { useEffect, useState } from 'react';
 import { Car, FileText, Gauge, ShieldCheck, TrendingUp, User, Wrench, AlertTriangle } from 'lucide-react';
@@ -66,7 +67,7 @@ export const ArchivedVehicleHistoryModal: React.FC<ArchivedVehicleHistoryModalPr
  setSummary(await new VehicleLegacyDetailsBridge().compose(vehicle, kmRecords));
  setLifecycle(lifecycleResult.lifecycle);
  } catch (fallbackErr: any) {
- setError(err.message || 'Não foi possível carregar o histórico do veículo.');
+ setError(messageForUser(err, 'Não foi possível carregar o histórico do veículo.'));
  }
  } finally {
  setLoading(false);

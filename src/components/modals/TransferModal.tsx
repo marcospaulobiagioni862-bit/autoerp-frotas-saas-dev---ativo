@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useId, useState, useEffect } from 'react';
 import { FinanceTransactionClient, createTransferIdempotencyKey } from '../../api/financeTransactionClient';
 import type {
@@ -82,7 +83,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({ isOpen, onClose, o
  setSourceAccountId('');
  setDestinationAccountId('');
  setMethodId('');
- setError(err instanceof Error ? err.message : 'Erro ao carregar opções financeiras.');
+ setError(messageForUser(err, 'Erro ao carregar opções financeiras.'));
  }
  };
 
@@ -120,7 +121,7 @@ export const TransferModal: React.FC<TransferModalProps> = ({ isOpen, onClose, o
  onSuccess();
  onClose();
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Erro ao realizar transferência.');
+ setError(messageForUser(err, 'Erro ao realizar transferência.'));
  } finally {
  setIsSubmitting(false);
  }

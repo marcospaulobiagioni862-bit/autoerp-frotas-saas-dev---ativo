@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useMemo, useState } from 'react';
 import {
  AlertTriangle,
@@ -260,7 +261,7 @@ export const UserPermissionsModal: React.FC<UserPermissionsModalProps> = ({
  onSuccess(updated);
  onClose();
  } catch (cause) {
- setError(cause instanceof Error ? cause.message : 'Falha ao salvar permissões do usuário.');
+ setError(messageForUser(cause, 'Falha ao salvar permissões do usuário.'));
  } finally {
  setLoading(false);
  }

@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import { InstallmentCompetenceFields } from './InstallmentCompetenceFields';
 import { installmentCompetences, type InstallmentCompetenceMode } from '../../shared/utils/installmentCompetence';
@@ -114,7 +115,7 @@ export const PayablesView: React.FC<PayablesViewProps> = ({ onOpenPaymentModal }
  setPayables(list.sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime()));
  } catch (err) {
  if (isAuthenticationExpiredError(err)) return;
- const message = err instanceof Error ? err.message : 'Erro ao carregar contas a pagar.';
+ const message = messageForUser(err, 'Erro ao carregar contas a pagar.');
  alert(message);
  setPayables([]);
  setCategories([]);
@@ -173,7 +174,7 @@ export const PayablesView: React.FC<PayablesViewProps> = ({ onOpenPaymentModal }
  await loadPayables();
  } catch (err: any) {
  if (isAuthenticationExpiredError(err)) return;
- alert(err.message || 'Erro ao criar obrigação a pagar.');
+ alert(messageForUser(err, 'Erro ao criar obrigação a pagar.'));
  } finally {
  setCreateLoading(false);
  }
@@ -197,7 +198,7 @@ export const PayablesView: React.FC<PayablesViewProps> = ({ onOpenPaymentModal }
  await loadPayables();
  } catch (err: any) {
  if (isAuthenticationExpiredError(err)) return;
- alert(err.message || 'Erro ao cancelar título');
+ alert(messageForUser(err, 'Erro ao cancelar título'));
  setCancelTargetId(null);
  }
  };

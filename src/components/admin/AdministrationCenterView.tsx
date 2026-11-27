@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 // src/components/admin/AdministrationCenterView.tsx
 import React, { useState, useEffect } from 'react';
 import { Card } from '../ui/Card';
@@ -180,7 +181,7 @@ export const AdministrationCenterView: React.FC<AdministrationCenterViewProps> =
  setActionMsg('Dados oficiais da empresa salvos.');
  await loadData();
  } catch (caught) {
- setActionMsg(caught instanceof Error ? caught.message : 'Falha ao salvar dados oficiais da empresa.');
+ setActionMsg(messageForUser(caught, 'Falha ao salvar dados oficiais da empresa.'));
  }
  };
 

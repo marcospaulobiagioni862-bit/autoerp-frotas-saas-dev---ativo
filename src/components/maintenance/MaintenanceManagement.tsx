@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import { confirmDiscardUnsavedChanges } from '../../app/unsavedChangesAuthority';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -138,7 +139,7 @@ export const MaintenanceManagement: React.FC<MaintenanceManagementProps> = ({ on
  setWorkOrders(wo); setSuppliers(sup); setParts(prt); setVehicleLabels(Object.fromEntries(veh.map((item) => [item.id, `${item.plate} — ${item.brand} ${item.model}`]))); setVehicleLifecycle(Object.fromEntries(veh.map((item) => [item.id, item.isArchived ? 'ARCHIVED' : String(item.status)]))); setVehicles(veh.filter((item) => !item.isArchived && !['SOLD','INACTIVE','ARCHIVED'].includes(String(item.status)))); setPayables(pay); setExpenseCategories(eligibleExpenseCategories); setPaymentMethods(masterData.paymentMethods.filter((item)=>item.active).map((item)=>({id:item.id,name:item.name,type:item.type})));
  if (!woNumber) setWoNumber(`OS-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`);
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Falha ao carregar manutenção.'); setWorkOrders([]); setSuppliers([]); setParts([]); setVehicles([]); setVehicleLabels({}); setVehicleLifecycle({}); setPayables([]); setExpenseCategories([]); setPaymentMethods([]);
+ setError(messageForUser(err, 'Falha ao carregar manutenção.')); setWorkOrders([]); setSuppliers([]); setParts([]); setVehicles([]); setVehicleLabels({}); setVehicleLifecycle({}); setPayables([]); setExpenseCategories([]); setPaymentMethods([]);
  } finally { setLoading(false); }
  };
  useEffect(() => { void load(); }, []);
@@ -146,7 +147,7 @@ export const MaintenanceManagement: React.FC<MaintenanceManagementProps> = ({ on
  const supplierLabel = (id?: string) => suppliers.find((item) => item.id === id)?.name || 'Sem fornecedor';
  const payableFor = (wo: WorkOrder) => wo.accountPayableId ? payables.find((item) => item.id === wo.accountPayableId) : payables.find((item) => String(item.originType) === 'MAINTENANCE' && item.originId === wo.id);
  const filteredOrders = useMemo(() => { const term = search.trim().toLowerCase(); return workOrders.filter((wo) => { const historicalVehicle=['SOLD','INACTIVE','ARCHIVED'].includes(vehicleLifecycle[wo.vehicleId]||''); const archived=wo.status==='ARCHIVED'||historicalVehicle; const matchesView=workOrderView==='ALL'||(workOrderView==='ARCHIVED'&&archived)||(workOrderView==='ACTIVE'&&!archived&&!['COMPLETED','CANCELLED','ARCHIVED'].includes(wo.status))||(workOrderView==='COMPLETED'&&!historicalVehicle&&wo.status==='COMPLETED')||(workOrderView==='CANCELLED'&&!historicalVehicle&&wo.status==='CANCELLED'); if(!matchesView)return false; return !term||wo.number.toLowerCase().includes(term)||wo.description.toLowerCase().includes(term)||vehicleLabel(wo.vehicleId).toLowerCase().includes(term)||supplierLabel(wo.supplierId).toLowerCase().includes(term); }); }, [workOrders, search, vehicleLabels, vehicleLifecycle, suppliers, workOrderView]);
- const run = async (action: () => Promise<void>) => { setBusy(true); setError(null); try { await action(); await load(); } catch (err) { setError(err instanceof Error ? err.message : 'Operação de manutenção falhou.'); } finally { setBusy(false); } };
+ const run = async (action: () => Promise<void>) => { setBusy(true); setError(null); try { await action(); await load(); } catch (err) { setError(messageForUser(err, 'Operação de manutenção falhou.')); } finally { setBusy(false); } };
  const openComplete = async (wo:WorkOrder) => {
  setCompleteTarget(wo);setCategoryId('');setSelectedPreventivePlanIds([]);setPreventiveExecutionReasons({});setCompletePlans([]);setCompletePlansLoaded(false);setCompletePlansLoading(true);setError(null);
  setExitKm(String(Math.max(wo.entryKm,vehicles.find(v=>v.id===wo.vehicleId)?.currentKm||wo.entryKm)));

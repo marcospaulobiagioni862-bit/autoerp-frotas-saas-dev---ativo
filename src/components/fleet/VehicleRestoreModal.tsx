@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { AlertCircle, RotateCcw } from 'lucide-react';
 import type { Vehicle } from '../../types/entities';
@@ -33,7 +34,7 @@ export const VehicleRestoreModal: React.FC<VehicleRestoreModalProps> = ({ isOpen
  await onSuccess();
  onClose();
  } catch (err: any) {
- setError(err.message || 'Não foi possível retornar o veículo ao estoque.');
+ setError(messageForUser(err, 'Não foi possível retornar o veículo ao estoque.'));
  } finally {
  setLoading(false);
  }

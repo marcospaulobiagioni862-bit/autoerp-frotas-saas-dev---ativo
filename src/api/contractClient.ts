@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { AccountReceivable, Contract } from '../types/entities';
 import { ContractStatus, ObligationStatus, RecurringFrequency } from '../types/enums';
 import { runIdempotentMutation } from './idempotentMutation';
@@ -5,9 +6,10 @@ import { asApiRecord, normalizeNumericFields } from './apiPayloadNormalization';
 import { cachedRead, invalidateCache } from './requestCache';
 
 export class ContractApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'ContractApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -70,13 +72,14 @@ function validateReceivable(value: unknown): AccountReceivable {
 
 async function apiError(response: Response): Promise<ContractApiError> {
   let message = `Contract request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asApiRecord(await response.json(), 'Contract');
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve status and fail closed when the response body is malformed.
   }
-  return new ContractApiError(response.status, message);
+  return new ContractApiError(response.status, message, exibivel);
 }
 
 export interface ContractShareLinkResult {

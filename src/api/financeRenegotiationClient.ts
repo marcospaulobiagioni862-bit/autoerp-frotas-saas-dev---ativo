@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { AccountPayable, AccountReceivable } from '../types/entities';
 import {
   isRenegotiationInstallmentFrequency,
@@ -19,9 +20,10 @@ export interface PayableRenegotiationInput extends ReceivableRenegotiationInput 
 }
 
 export class FinanceRenegotiationApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceRenegotiationApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -72,13 +74,14 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Renegotiation API request failed (${response.status})`;
+    let exibivel = false;
     try {
       const payload = asRecord(await response.json());
-      if (typeof payload.error === 'string' && payload.error) message = payload.error;
+      if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed; never fall back to local FinanceEngine.
     }
-    throw new FinanceRenegotiationApiError(response.status, message);
+    throw new FinanceRenegotiationApiError(response.status, message, exibivel);
   }
   return await response.json();
 }

@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -92,7 +93,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Falha ao carregar perfil.');
+        setError(messageForUser(err, 'Falha ao carregar perfil.'));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -128,7 +129,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         onProfileUpdated?.({ avatarUrl: dataUrl });
         setSuccessMessage('Foto de perfil atualizada com sucesso.');
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Falha ao salvar foto de perfil.');
+        setError(messageForUser(err, 'Falha ao salvar foto de perfil.'));
       }
     };
     reader.readAsDataURL(file);
@@ -143,7 +144,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       onProfileUpdated?.({ avatarUrl: null });
       setSuccessMessage('Foto de perfil removida com sucesso.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao remover foto.');
+      setError(messageForUser(err, 'Falha ao remover foto.'));
     }
   };
 
@@ -176,7 +177,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
       setSuccessMessage('Informações pessoais salvas com sucesso.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao salvar dados pessoais.');
+      setError(messageForUser(err, 'Falha ao salvar dados pessoais.'));
     } finally {
       setSaving(false);
     }
@@ -213,7 +214,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setConfirmPassword('');
       setSuccessMessage('Sua senha foi alterada com sucesso.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao alterar senha.');
+      setError(messageForUser(err, 'Falha ao alterar senha.'));
     } finally {
       setSaving(false);
     }

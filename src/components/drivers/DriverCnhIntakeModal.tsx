@@ -1,3 +1,4 @@
+import { ErroDeNegocio, messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, FileUp, RefreshCw, ScanLine, ShieldCheck, XCircle } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -45,7 +46,7 @@ function valueText(value: unknown): string {
 }
 
 function safeError(error: unknown): string {
- return error instanceof Error ? error.message : 'Não foi possível concluir o processamento da CNH.';
+ return messageForUser(error, 'Não foi possível concluir o processamento da CNH.');
 }
 
 function normalizedComparisonValue(key: CnhFieldKey | 'ear', value: string): string {
@@ -252,9 +253,7 @@ export const DriverCnhIntakeModal: React.FC<Props> = ({
  } catch (driverLookupError) {
  setKnownDrivers([]);
  setKnownDriversLoaded(false);
- setError(driverLookupError instanceof Error
- ? `Não foi possível verificar se o motorista já existe: ${driverLookupError.message}`
- : 'Não foi possível verificar se o motorista já existe.');
+ setError(messageForUser(driverLookupError, 'Não foi possível verificar se o motorista já existe.'));
  }
  }
  }
@@ -397,7 +396,7 @@ export const DriverCnhIntakeModal: React.FC<Props> = ({
  });
  setExtraction(reviewed);
  if (decision === 'APPROVE' && reviewed.status === 'APPROVED') {
- if (!intakeId) throw new Error('A aprovação não possui um processo de CNH válido.');
+ if (!intakeId) throw new ErroDeNegocio('Esta aprovação não tem um processo de CNH válido.');
  const approved = await DriverDocumentIntakeClient.getApprovedCnhDraft(intakeId);
  const materialized = await DriverDocumentIntakeClient.materializeApprovedCnh(intakeId, expectedDriverId);
  setApprovedDraft(approved);

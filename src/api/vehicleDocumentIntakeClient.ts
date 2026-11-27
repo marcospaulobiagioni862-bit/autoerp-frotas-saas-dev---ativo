@@ -1,3 +1,4 @@
+import { ErroDeNegocio, markBusinessError, readErrorResponse } from './apiErrorPresentation';
 export type VehicleDocumentIntakeStatus =
   | 'DRAFT' | 'DOCUMENT_UPLOADED' | 'EXTRACTING' | 'REVIEW_REQUIRED' | 'APPROVED' | 'CONSUMED' | 'FAILED' | 'ARCHIVED';
 export type VehicleIntakeDocumentType = 'CRLV' | 'CRV' | 'ATPV_E';
@@ -70,35 +71,35 @@ function validateApprovedDraft(value: unknown): ApprovedVehicleDocumentDraft {
   }
   return { documentType: draft.documentType as VehicleIntakeDocumentType, fields: fields as ApprovedVehicleDocumentDraft['fields'] };
 }
-async function errorMessage(response: Response): Promise<string> {
-  try { const payload = record(await response.json()); if (typeof payload.error === 'string') return payload.error; } catch {}
-  return `Vehicle document intake request failed (${response.status})`;
+async function erroDaApi(response: Response): Promise<Error> {
+  const { message, exibivel } = await readErrorResponse(response, `Vehicle document intake request failed (${response.status})`);
+  return markBusinessError(new Error(message), exibivel);
 }
 export class VehicleDocumentIntakeClient {
   static async create(idempotencyKey: string, documentType: VehicleIntakeDocumentType): Promise<VehicleDocumentIntake> {
-    if (documentType === 'ATPV_E') throw new Error('ATPV-e não participa do fluxo de criação de veículo');
+    if (documentType === 'ATPV_E') throw new ErroDeNegocio('O ATPV-e não entra no cadastro de veículo.');
     const response = await fetch('/api/vehicle-document-intakes', {
       method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ idempotencyKey, documentType }),
     });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     return validate(record(await response.json()).item);
   }
   static async get(id: string): Promise<VehicleDocumentIntake> {
     const response = await fetch(`/api/vehicle-document-intakes/${encodeURIComponent(id)}`, { credentials: 'include' });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     return validate(record(await response.json()).item);
   }
   static async getApprovedDraft(id: string): Promise<ApprovedVehicleDocumentDraft> {
     const response = await fetch(`/api/vehicle-document-intakes/${encodeURIComponent(id)}/approved-draft`, { credentials: 'include' });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     return validateApprovedDraft(record(await response.json()).draft);
   }
   static async materialize(id: string,input:VehicleMaterializationInput): Promise<{ vehicleId: string; reused: boolean }> {
     const response = await fetch(`/api/vehicle-document-intakes/${encodeURIComponent(id)}/materialize`, {
       method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify(input),
     });
-    if(!response.ok) throw new Error(await errorMessage(response));
+    if(!response.ok) throw await erroDaApi(response);
     const payload=record(await response.json());
     const item=record(payload.item);
     if(typeof item.id!=='string' || typeof payload.reused!=='boolean') throw new Error('Invalid vehicle materialization payload');
@@ -109,7 +110,7 @@ export class VehicleDocumentIntakeClient {
     const response = await fetch(`/api/vehicle-document-intakes/${encodeURIComponent(id)}/document-ai`, {
       method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:'{}',
     });
-    if(!response.ok) throw new Error(await errorMessage(response));
+    if(!response.ok) throw await erroDaApi(response);
     const item=record(record(await response.json()).item);
     for(const key of ['id','attachmentId','attachmentChecksum','status','createdAt','updatedAt']){
       if(typeof item[key]!=='string') throw new Error('Invalid vehicle document AI payload');

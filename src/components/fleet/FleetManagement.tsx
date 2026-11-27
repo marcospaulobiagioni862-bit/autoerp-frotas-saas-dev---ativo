@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { VehicleClient } from '../../api/vehicleClient';
@@ -66,7 +67,7 @@ export const FleetManagement: React.FC = () => {
      setVehicleToDelete(null);
      await loadVehicles();
    } catch (err: any) {
-     alert(err?.message || 'Falha ao excluir veículo.');
+     alert(messageForUser(err, 'Falha ao excluir veículo.'));
    } finally {
      setIsDeleting(false);
    }
@@ -132,7 +133,7 @@ export const FleetManagement: React.FC = () => {
  await VehicleClient.changeStatus(vehicleForStatusChange.id, targetStatus, reason);
  await loadVehicles();
  } catch (err: any) {
- alert(err.message || 'Erro ao alterar status do veículo.');
+ alert(messageForUser(err, 'Erro ao alterar status do veículo.'));
  } finally {
  setIsConfirmingStatus(false);
  setVehicleForStatusChange(null);

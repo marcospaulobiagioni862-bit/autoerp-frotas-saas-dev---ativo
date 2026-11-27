@@ -426,7 +426,7 @@ export function registerVehicleRoutes(app: Express): void {
   app.patch('/api/fleet/vehicles/:id', async (req: Request, res: Response) => {
     const principal = requireVehiclePrincipal(req, res, 'EDIT_VEHICLE');
     if (!principal) return;
-    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'currentKm')) { res.status(400).json({ error: 'Use the KM record endpoint to change currentKm' }); return; }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'currentKm')) { res.status(400).json({ error: 'Para alterar a quilometragem, use o registro de KM.' }); return; }
     try {
       const item = await UnitOfWork.run(principal.companyId, async (txContext) => {
         const repo = txContext.getVehicleRepo();
@@ -650,7 +650,7 @@ export function registerVehicleRoutes(app: Express): void {
     if (!principal) return;
     const status = typeof req.body?.status === 'string' ? req.body.status : '';
     if (!Object.values(VehicleStatus).includes(status as VehicleStatus)) { res.status(400).json({ error: 'Invalid vehicle status' }); return; }
-    if (status === VehicleStatus.SOLD || status === VehicleStatus.ARCHIVED) { res.status(400).json({ error: 'Use the dedicated vehicle lifecycle action' }); return; }
+    if (status === VehicleStatus.SOLD || status === VehicleStatus.ARCHIVED) { res.status(400).json({ error: 'Use a ação de ciclo de vida do veículo para esta mudança.' }); return; }
     try {
       const item = await UnitOfWork.run(principal.companyId, async (txContext) => {
         const repo = txContext.getVehicleRepo();

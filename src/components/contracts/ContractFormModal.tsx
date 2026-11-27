@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import React, { useEffect, useState, useRef } from 'react';
 import { AlertCircle, FileText, Save, X } from 'lucide-react';
@@ -133,7 +134,7 @@ export const ContractFormModal: React.FC<ContractFormModalProps> = ({ isOpen, on
  );
  setPendingTemplates(pending);
  })
- .catch((caught) => { if (active) setError(caught instanceof Error ? caught.message : 'Erro ao carregar opções.'); })
+ .catch((caught) => { if (active) setError(messageForUser(caught, 'Erro ao carregar opções.')); })
  .finally(() => { if (active) setLoadingOptions(false); });
  // Initialize once when opening/switching the contract, not when requests
  // finish: date and amount inputs remain editable while options are loading.
@@ -257,7 +258,7 @@ export const ContractFormModal: React.FC<ContractFormModalProps> = ({ isOpen, on
  description: 'Documento externo anexado ao contrato',
  });
  } catch (uploadError) {
- warnings.push(`O contrato foi salvo, mas o anexo externo não foi enviado: ${uploadError instanceof Error ? uploadError.message : 'falha no upload'}.`);
+ warnings.push(`O contrato foi salvo, mas o anexo externo não foi enviado: ${messageForUser(uploadError, 'falha no upload')}.`);
  }
  }
 
@@ -272,7 +273,7 @@ export const ContractFormModal: React.FC<ContractFormModalProps> = ({ isOpen, on
  warning: warnings.length ? warnings.join(' ') : undefined,
  });
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Erro ao salvar contrato.');
+ setError(messageForUser(caught, 'Erro ao salvar contrato.'));
  } finally {
  setLoading(false);
  }

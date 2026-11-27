@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Bot, Check, ExternalLink, FileSearch, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -182,7 +183,7 @@ export function DocumentAiReviewPanel({ refreshKey = 0 }: { refreshKey?: number 
  setSelectedId((current) => next.some((item) => item.id === current) ? current : (next[0]?.id || ''));
  resetDraft(next.find((item) => item.id === selectedId) || next[0] || null);
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Erro ao carregar revisões documentais.');
+ setError(messageForUser(err, 'Erro ao carregar revisões documentais.'));
  } finally {
  setLoading(false);
  }
@@ -227,7 +228,7 @@ export function DocumentAiReviewPanel({ refreshKey = 0 }: { refreshKey?: number 
  setSelectedId(remaining[0]?.id || '');
  resetDraft(remaining[0] || null);
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Erro ao registrar revisão documental.');
+ setError(messageForUser(err, 'Erro ao registrar revisão documental.'));
  } finally {
  setSubmitting(null);
  }
@@ -244,7 +245,7 @@ export function DocumentAiReviewPanel({ refreshKey = 0 }: { refreshKey?: number 
  setSelectedId(remaining[0]?.id || '');
  resetDraft(remaining[0] || null);
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Erro ao solicitar nova tentativa.');
+ setError(messageForUser(err, 'Erro ao solicitar nova tentativa.'));
  } finally {
  setSubmitting(null);
  }
@@ -278,7 +279,7 @@ export function DocumentAiReviewPanel({ refreshKey = 0 }: { refreshKey?: number 
  setSelectedFailedIds(new Set());
  await load();
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Erro ao limpar falhas descartáveis.');
+ setError(messageForUser(err, 'Erro ao limpar falhas descartáveis.'));
  } finally {
  setSubmitting(null);
  }
@@ -304,7 +305,7 @@ export function DocumentAiReviewPanel({ refreshKey = 0 }: { refreshKey?: number 
  await AttachmentClient.deletePermanently(item.attachmentId);
  deleted.push(item.attachmentId);
  } catch (err: unknown) {
- blocked.push(err instanceof Error ? err.message : `Falha ao excluir ${item.attachmentId}`);
+ blocked.push(messageForUser(err, `Falha ao excluir ${item.attachmentId}`));
  }
  }
  setSelectedFailedIds(new Set());
@@ -336,7 +337,7 @@ export function DocumentAiReviewPanel({ refreshKey = 0 }: { refreshKey?: number 
  document.body.removeChild(anchor);
  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
  } catch (err: unknown) {
- setError(err instanceof Error ? err.message : 'Não foi possível abrir o documento de origem.');
+ setError(messageForUser(err, 'Não foi possível abrir o documento de origem.'));
  } finally {
  setOpeningSource(false);
  }

@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import type { Vehicle } from '../../types/entities';
@@ -65,7 +66,7 @@ export const VehicleSaleModal: React.FC<VehicleSaleModalProps> = ({ isOpen, onCl
  await onSuccess();
  onClose();
  } catch (err: any) {
- setError(err.message || 'Não foi possível registrar a venda do veículo.');
+ setError(messageForUser(err, 'Não foi possível registrar a venda do veículo.'));
  } finally {
  setLoading(false);
  }

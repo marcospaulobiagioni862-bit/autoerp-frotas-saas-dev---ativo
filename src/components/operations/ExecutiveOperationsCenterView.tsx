@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Activity, AlertTriangle, Car, CheckCircle2, Clock, Loader2, RefreshCw, ShieldAlert, Users, Zap } from 'lucide-react';
 import { OperationalAuthorityClient } from '../../api/operationalAuthorityClient';
@@ -15,10 +16,10 @@ export const ExecutiveOperationsCenterView:React.FC=()=>{
  const [busy,setBusy]=useState<string|null>(null);
  const [message,setMessage]=useState<string|null>(null);
 
- const load=useCallback(async()=>{setLoading(true);setError(null);try{setSnapshot(await OperationalAuthorityClient.executiveSnapshot());}catch(err){setSnapshot(null);setError(err instanceof Error?err.message:'Falha ao carregar Central Executiva');}finally{setLoading(false);}},[]);
+ const load=useCallback(async()=>{setLoading(true);setError(null);try{setSnapshot(await OperationalAuthorityClient.executiveSnapshot());}catch(err){setSnapshot(null);setError(messageForUser(err, 'Falha ao carregar Central Executiva'));}finally{setLoading(false);}},[]);
  useEffect(()=>{void load();},[load]);
 
- async function runAction(action:PriorityActionItem){if(!action.quickActionType)return;setBusy(action.id);setError(null);setMessage(null);try{const result=await OperationalAuthorityClient.executeQuickAction(action.quickActionType,action.entityId,`Ação executada por ${user.name}`);setMessage(result.message);await load();}catch(err){setError(err instanceof Error?err.message:'Falha na ação executiva');}finally{setBusy(null);}}
+ async function runAction(action:PriorityActionItem){if(!action.quickActionType)return;setBusy(action.id);setError(null);setMessage(null);try{const result=await OperationalAuthorityClient.executeQuickAction(action.quickActionType,action.entityId,`Ação executada por ${user.name}`);setMessage(result.message);await load();}catch(err){setError(messageForUser(err, 'Falha na ação executiva'));}finally{setBusy(null);}}
 
  return <div className="space-y-6 p-6">
  <div className="flex flex-wrap items-start justify-between gap-4"><div><div className="flex items-center gap-2"><Activity className="h-7 w-7 text-fg-secondary"/><h1 className="text-2xl font-bold text-graphite-900">Central Executiva de Operações</h1></div><p className="mt-1 text-sm text-graphite-500">Resumo das operações • responsável: {user.name} ({user.role})</p></div><button onClick={()=>void load()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm font-medium disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading?'animate-spin':''}`}/>Atualizar resumo</button></div>

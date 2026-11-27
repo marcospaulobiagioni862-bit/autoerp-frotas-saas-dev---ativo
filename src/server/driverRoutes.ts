@@ -369,7 +369,7 @@ export function registerDriverRoutes(app: Express): void {
       const cnhState = evaluateCnhStatus(cnhExpiration);
       const address = addressFrom(req.body?.address);
       if (!healthPermission(principal, 'EDIT_DRIVER_HEALTH')) {
-        res.status(403).json({ error: 'Forbidden: health permission required for complete driver intake' });
+        res.status(403).json({ error: 'O cadastro completo do motorista inclui dados de saúde, e você não tem permissão para ver esses dados.' });
         return;
       }
       const rawHealth = (req.body?.health || {}) as Record<string, unknown>;

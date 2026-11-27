@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { Bot, CheckCircle2, Info } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -43,7 +44,7 @@ export function DriverCnhPrefillButton({ driverId, onApply }: DriverCnhPrefillBu
  } catch (error: unknown) {
  setMessage({
  kind: 'error',
- text: error instanceof Error ? error.message : 'Não foi possível carregar a CNH aprovada.',
+ text: messageForUser(error, 'Não foi possível carregar a CNH aprovada.'),
  });
  } finally {
  setLoading(false);

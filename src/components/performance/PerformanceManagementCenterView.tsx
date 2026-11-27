@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 // AutoERP Performance & Results Management Center View (Phase 3.60)
 
 import React, { useState, useEffect } from 'react';
@@ -152,7 +153,7 @@ export const PerformanceManagementCenterView: React.FC = () => {
  setShowNewGoalModal(false);
  await loadData();
  } catch (err: any) {
- alert(err.message || 'Erro ao criar meta');
+ alert(messageForUser(err, 'Erro ao criar meta'));
  }
  };
 
@@ -179,7 +180,7 @@ export const PerformanceManagementCenterView: React.FC = () => {
  setShowNewKPIModal(false);
  await loadData();
  } catch (err: any) {
- alert(err.message || 'Erro ao criar KPI');
+ alert(messageForUser(err, 'Erro ao criar KPI'));
  }
  };
 
@@ -202,7 +203,7 @@ export const PerformanceManagementCenterView: React.FC = () => {
  setShowNewPDCAModal(false);
  await loadData();
  } catch (err: any) {
- alert(err.message || 'Erro ao criar ciclo PDCA');
+ alert(messageForUser(err, 'Erro ao criar ciclo PDCA'));
  }
  };
 
@@ -212,7 +213,7 @@ export const PerformanceManagementCenterView: React.FC = () => {
  await loadData();
  alert('Snapshot de performance gerado com sucesso!');
  } catch (err: any) {
- alert(err.message || 'Erro ao salvar snapshot');
+ alert(messageForUser(err, 'Erro ao salvar snapshot'));
  }
  };
 

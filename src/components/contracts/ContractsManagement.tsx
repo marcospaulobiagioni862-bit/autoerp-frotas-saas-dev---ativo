@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Calendar, Car, DollarSign, Eye, FileText, Gauge, MessageSquare, Plus, Search, Settings2, TrendingUp, User } from 'lucide-react';
 import { Badge, Button, Card, Input, PageHeader } from '../ui';
@@ -87,7 +88,7 @@ export const ContractsManagement: React.FC<ContractsManagementProps> = ({ compan
  setVehicles({});
  setDrivers({});
  setReceivables({});
- setError(caught instanceof Error ? caught.message : 'Erro ao carregar contratos.');
+ setError(messageForUser(caught, 'Erro ao carregar contratos.'));
  } finally {
  if (version === requestVersionRef.current) setLoading(false);
  }
@@ -114,7 +115,7 @@ export const ContractsManagement: React.FC<ContractsManagementProps> = ({ compan
  await action();
  await loadData();
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Falha na operação do contrato.');
+ setError(messageForUser(caught, 'Falha na operação do contrato.'));
  } finally {
  setActionLoadingId(null);
  }
@@ -156,7 +157,7 @@ export const ContractsManagement: React.FC<ContractsManagementProps> = ({ compan
  alert(`Link do contrato gerado:\n${res.publicPdfUrl}\n\nO motorista não possui telefone válido com DDD cadastrado para abertura direta do WhatsApp.`);
  }
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Falha ao gerar link para o WhatsApp.');
+ setError(messageForUser(err, 'Falha ao gerar link para o WhatsApp.'));
  } finally {
  setActionLoadingId(null);
  }
@@ -169,7 +170,7 @@ export const ContractsManagement: React.FC<ContractsManagementProps> = ({ compan
  const res = await WhatsappClient.getWaLink('KM_REQUEST', contractId);
  window.open(res.whatsappUrl, '_blank', 'noopener,noreferrer');
  } catch (err) {
- setError(err instanceof Error ? err.message : 'Falha ao gerar link de pedido de KM.');
+ setError(messageForUser(err, 'Falha ao gerar link de pedido de KM.'));
  } finally {
  setActionLoadingId(null);
  }

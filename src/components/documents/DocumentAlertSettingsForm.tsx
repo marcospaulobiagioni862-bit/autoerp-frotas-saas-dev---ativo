@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { useDocumentAlertSettings } from '../../hooks/useDocumentAlertSettings';
@@ -14,7 +15,7 @@ export function DocumentAlertSettingsForm() {
  return <form className="rounded-lg border p-4 space-y-2" onSubmit={async event => {
  event.preventDefault(); if (busy || !editable) return; setError('');
  try { const input = validateDocumentAlertSettings({ redDays: Number(red), yellowDays: Number(yellow) }); setBusy(true); await DocumentClient.updateAlertSettings(input); }
- catch (caught) { setError(caught instanceof Error ? caught.message : 'Falha ao salvar prazos'); }
+ catch (caught) { setError(messageForUser(caught, 'Falha ao salvar prazos')); }
  finally { setBusy(false); }
  }}>
  <p className="text-sm font-semibold">Alertas de validade dos documentos</p>

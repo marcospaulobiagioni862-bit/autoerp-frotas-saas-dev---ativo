@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import { DEFAULT_FINANCIAL_CATEGORIES, FINANCIAL_DRE_GROUPS, isDreGroupCompatible, type FinancialDreGroup } from '../../shared/utils/financialDreGroups';
 import React, { useCallback, useEffect, useState } from 'react';
 import { FinanceMasterDataClient, type FinanceMasterDataSnapshot } from '../../api/financeMasterDataClient';
@@ -22,7 +23,7 @@ export const FinancialMasterDataView: React.FC = () => {
  const load = useCallback(async () => {
  setLoading(true); setError('');
  try { setData(await FinanceMasterDataClient.list()); }
- catch (e) { setError(e instanceof Error ? e.message : 'Falha ao carregar dados financeiros'); }
+ catch (e) { setError(messageForUser(e, 'Falha ao carregar dados financeiros')); }
  finally { setLoading(false); }
  }, []);
 
@@ -31,7 +32,7 @@ export const FinancialMasterDataView: React.FC = () => {
  const run = async (action: () => Promise<void>) => {
  setError('');
  try { await action(); await load(); }
- catch (e) { setError(e instanceof Error ? e.message : 'Operação financeira não concluída'); }
+ catch (e) { setError(messageForUser(e, 'Operação financeira não concluída')); }
  };
 
  if (loading && data.accounts.length === 0 && data.paymentMethods.length === 0 && data.categories.length === 0) {

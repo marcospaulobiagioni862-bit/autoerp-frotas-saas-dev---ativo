@@ -7,6 +7,7 @@ import { hasDriverHealthPermission } from './src/shared/security/driverHealthAut
 import { registerVehicleRoutes } from './src/server/vehicleRoutes';
 import { registerPublicContractRoutes } from './src/server/contractRoutes';
 import { requestCorrelationMiddleware } from './src/server/requestCorrelation';
+import { marcarRespostasExibiveis } from './src/server/mensagemDoUsuario';
 import { registerOpsHealthRoutes } from './src/server/opsHealthRoutes';
 import { createHash, randomUUID } from 'node:crypto';
 import express from 'express';
@@ -205,6 +206,14 @@ async function startServer() {
     res.setHeader('Pragma', 'no-cache');
     next();
   });
+
+  // PH-138 — acrescenta `exibivel: true` a resposta de erro cujo texto foi
+  // declarado legivel pelo usuario em src/server/mensagemDoUsuario.ts. Fica num
+  // ponto so, antes das rotas, porque sao 442 pontos `res.status().json({ error
+  // })` em src/server e marcar um por um sairia desatualizado no primeiro mes. O
+  // cliente exibe texto do servidor apenas com `exibivel: true`; sem a marca ele
+  // usa o fallback que o componente ja tem escrito. O default e nao exibir.
+  app.use('/api', marcarRespostasExibiveis());
   app.use(express.json());
   const PORT = Number(process.env.PORT || 3000);
 
@@ -493,7 +502,7 @@ async function startServer() {
       if (!(error instanceof InvalidLoginError)) {
         console.error('AUTOERP_LOGIN_FAILURE', error);
       }
-      res.status(401).json({ error: 'Invalid credentials' });
+      res.status(401).json({ error: 'E-mail ou senha incorretos.' });
     }
   });
 

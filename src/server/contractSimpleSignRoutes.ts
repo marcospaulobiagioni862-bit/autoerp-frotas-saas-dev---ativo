@@ -117,7 +117,7 @@ export function registerContractSimpleSignRoutes(app: Express): void {
 
       if (result.kind === 'NOT_FOUND') { res.status(404).json({ error: 'Not found' }); return; }
       if (result.kind === 'CONFLICT') { res.status(409).json({ error: 'Contract sign status conflict' }); return; }
-      if (result.kind === 'NO_DOCUMENT') { res.status(409).json({ error: 'Generate the contract document before marking it as signed' }); return; }
+      if (result.kind === 'NO_DOCUMENT') { res.status(409).json({ error: 'Gere o documento do contrato antes de marcá-lo como assinado.' }); return; }
       res.status(result.replayed ? 200 : 201).json(result);
     } catch (error) {
       console.error('AUTOERP_CONTRACT_SIMPLE_SIGN_FAILURE', error);
