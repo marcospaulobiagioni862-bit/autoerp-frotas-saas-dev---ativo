@@ -152,7 +152,7 @@ function sendError(res: Response, error: unknown): void {
     return;
   }
   if (error instanceof ApprovedMasterLockedError) {
-    res.status(409).json({ error: 'O modelo padrão MoveFlex é imutável e só aceita o arquivo mestre aprovado.' });
+    res.status(409).json({ error: 'O modelo padrão MoveFlex não pode ser alterado: ele aceita apenas o arquivo mestre aprovado.' });
     return;
   }
   if (error instanceof TemplateValidationError || error instanceof ContractTemplatePolicyError) {

@@ -650,7 +650,7 @@ export function registerVehicleRoutes(app: Express): void {
     if (!principal) return;
     const status = typeof req.body?.status === 'string' ? req.body.status : '';
     if (!Object.values(VehicleStatus).includes(status as VehicleStatus)) { res.status(400).json({ error: 'Invalid vehicle status' }); return; }
-    if (status === VehicleStatus.SOLD || status === VehicleStatus.ARCHIVED) { res.status(400).json({ error: 'Use a ação de ciclo de vida do veículo para esta mudança.' }); return; }
+    if (status === VehicleStatus.SOLD || status === VehicleStatus.ARCHIVED) { res.status(400).json({ error: 'Para esta mudança, use "Marcar como vendido" ou "Arquivar / remover" na tela do veículo.' }); return; }
     try {
       const item = await UnitOfWork.run(principal.companyId, async (txContext) => {
         const repo = txContext.getVehicleRepo();

@@ -49,15 +49,15 @@ export const MENSAGENS_DO_USUARIO: readonly string[] = [
   'Acesso negado',
   'E-mail ou senha incorretos.',
   'Muitas tentativas. Tente novamente mais tarde.',
-  'Token de compartilhamento inválido ou expirado.',
-  'Token de compartilhamento não fornecido.',
+  'Este link do contrato expirou ou não é válido.',
+  'O link está incompleto. Peça um link novo.',
   'O cadastro completo do motorista inclui dados de saúde, e você não tem permissão para ver esses dados.',
 
   // --- senha e perfil do proprio usuario
   'A nova senha deve conter no mínimo 12 caracteres',
-  'Credencial não configurada para este usuário',
-  'Formato de avatar inválido. Envie uma imagem válida (base64 ou URL HTTP/HTTPS)',
-  'Imagem de avatar inválida',
+  'Este usuário ainda não tem senha cadastrada.',
+  'Não foi possível usar essa imagem. Envie um arquivo JPG ou PNG.',
+  'Imagem de perfil inválida.',
   'Nome não pode ficar em branco',
   'Senha atual é obrigatória',
   'Senha atual incorreta',
@@ -65,42 +65,41 @@ export const MENSAGENS_DO_USUARIO: readonly string[] = [
   // --- cadastro nao encontrado: o usuario abriu algo que nao existe mais
   'Cadastro do motorista não encontrado.',
   'Contrato não encontrado.',
-  'Entidade ou motorista não encontrado',
+  'Cadastro não encontrado.',
   'Modelo de manutenção preventiva não encontrado ou inativo.',
   'Motorista não encontrado.',
   'Registro não encontrado',
   'Usuário não encontrado',
   'Veículo não encontrado',
 
-  // --- link publico de formulario, aberto por quem nao tem sessao
-  'Link de formulário inválido.',
-  'Link de formulário inválido ou não encontrado.',
-  'Link de formulário não encontrado.',
+  // --- link publico de formulario, aberto por quem nao tem sessao (as tres
+  // variantes de 2026-11-18 viraram uma frase so em 2026-11-27, decisao do Pedro)
+  'Este link de formulário não é válido ou expirou.',
 
   // --- regra de negocio: o dado existe e o sistema recusa a operacao
   'A análise do documento mudou enquanto a operação estava em andamento. Atualize a análise e tente novamente; se persistir, inicie uma nova leitura.',
   'Auto de infração já cadastrado',
-  'Conflito ao cadastrar a multa',
-  'Conflito ao confirmar a multa',
+  'Esta multa já está cadastrada.',
+  'Esta multa já foi confirmada.',
   'Gere o documento do contrato antes de marcá-lo como assinado.',
   'Já existe um veículo com a mesma Placa ou RENAVAM.',
   'O arquivo não corresponde ao arquivo mestre aprovado da MoveFlex.',
-  'O modelo padrão MoveFlex é imutável e só aceita o arquivo mestre aprovado.',
+  'O modelo padrão MoveFlex não pode ser alterado: ele aceita apenas o arquivo mestre aprovado.',
   'O motorista precisa ter dado consentimento no WhatsApp para receber esta mensagem.',
   'PDF do contrato ainda não foi gerado ou está indisponível.',
   'Para alterar a quilometragem, use o registro de KM.',
   'Selecione exatamente uma obrigação.',
-  'Use a ação de ciclo de vida do veículo para esta mudança.',
+  'Para esta mudança, use "Marcar como vendido" ou "Arquivar / remover" na tela do veículo.',
 
   // --- entrada que o usuario digitou e pode corrigir na hora
   'Informe entre 1 e 100 leituras de KM.',
   'Informe placa, RENAVAM ou chassi para consulta.',
   'Lote de KM inválido ou com veículo duplicado.',
-  'Nome, email e papel são obrigatórios',
+  'Nome, e-mail e perfil de acesso são obrigatórios.',
   'Telefone do motorista inválido ou motorista não vinculado',
 
   // --- arquivo e anexo
-  'Este anexo é um registro legado anterior à migração e não possui arquivo persistido no servidor.',
+  'Este anexo veio do sistema antigo e o arquivo não foi trazido. O registro continua no sistema.',
   'O arquivo passa do tamanho máximo permitido.',
 
   // --- recurso de IA desligado neste ambiente

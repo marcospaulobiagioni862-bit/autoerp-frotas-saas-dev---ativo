@@ -48,7 +48,15 @@ function fonteDoServidor(): string {
   while (pilha.length > 0) {
     const dir = pilha.pop() as string;
     for (const entrada of readdirSync(dir, { withFileTypes: true })) {
-      if (entrada.name === '__tests__' || entrada.name === 'node_modules') continue;
+      // mensagemDoUsuario.ts fica FORA: ele e o proprio catalogo, e inclui-lo
+      // tornava o caso C1 auto-referencial — a string sempre existia, logo o C1
+      // nunca podia falhar (CLAUDE.md 3.5). Descoberto em 2026-11-27 pela
+      // MUTACAO-F: a copy foi trocada na rota e o C1 seguiu verde.
+      if (
+        entrada.name === '__tests__' ||
+        entrada.name === 'node_modules' ||
+        entrada.name === 'mensagemDoUsuario.ts'
+      ) continue;
       const caminho = join(dir, entrada.name);
       if (entrada.isDirectory()) pilha.push(caminho);
       else if (entrada.name.endsWith('.ts')) partes.push(readFileSync(caminho, 'utf8'));

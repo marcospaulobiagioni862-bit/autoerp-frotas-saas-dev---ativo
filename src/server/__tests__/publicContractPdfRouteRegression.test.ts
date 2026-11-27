@@ -219,7 +219,7 @@ export async function runPublicContractPdfRouteRegression(): Promise<void> {
     const noTokenRes = await fetch(`${base}/api/public/contracts/${contractId}/pdf`);
     assert.equal(noTokenRes.status, 401, `Acesso sem token esperava 401, obteve ${noTokenRes.status}`);
     const noTokenJson = (await noTokenRes.json()) as any;
-    assert.equal(noTokenJson.error, 'Token de compartilhamento não fornecido.');
+    assert.equal(noTokenJson.error, 'O link está incompleto. Peça um link novo.');
     console.log('    ✓ Caso B aprovado: requisição sem token é rejeitada com 401.');
 
     // 5. Auditoria Caso C (IDOR Protection): SEM sessão e COM token de OUTRO contrato -> 401 Unauthorized
@@ -229,7 +229,7 @@ export async function runPublicContractPdfRouteRegression(): Promise<void> {
     const wrongContractRes = await fetch(`${base}/api/public/contracts/${contractId}/pdf?token=${encodeURIComponent(otherContractToken)}`);
     assert.equal(wrongContractRes.status, 401, `Token de outro contrato esperava 401, obteve ${wrongContractRes.status}`);
     const wrongContractJson = (await wrongContractRes.json()) as any;
-    assert.equal(wrongContractJson.error, 'Token de compartilhamento inválido ou expirado.');
+    assert.equal(wrongContractJson.error, 'Este link do contrato expirou ou não é válido.');
     console.log('    ✓ Caso C aprovado: token emitido para outro contrato é estritamente rejeitado.');
 
     // 6. Auditoria Caso D (Expiration): SEM sessão e COM token EXPIRADO -> 401 Unauthorized
@@ -238,7 +238,7 @@ export async function runPublicContractPdfRouteRegression(): Promise<void> {
     const expiredRes = await fetch(`${base}/api/public/contracts/${contractId}/pdf?token=${encodeURIComponent(expiredToken)}`);
     assert.equal(expiredRes.status, 401, `Token expirado esperava 401, obteve ${expiredRes.status}`);
     const expiredJson = (await expiredRes.json()) as any;
-    assert.equal(expiredJson.error, 'Token de compartilhamento inválido ou expirado.');
+    assert.equal(expiredJson.error, 'Este link do contrato expirou ou não é válido.');
     console.log('    ✓ Caso D aprovado: token expirado é estritamente rejeitado.');
 
     // 7. Auditoria Caso E (Integrity): SEM sessão e COM token ADULTERADO -> 401 Unauthorized

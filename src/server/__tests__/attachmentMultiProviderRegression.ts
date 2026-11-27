@@ -161,7 +161,7 @@ async function runRegression(): Promise<void> {
         }
         if (error instanceof AttachmentStorageLegacyContentError) {
           res.status(410).json({
-            error: 'Este anexo é um registro legado anterior à migração e não possui arquivo persistido no servidor.',
+            error: 'Este anexo veio do sistema antigo e o arquivo não foi trazido. O registro continua no sistema.',
             code: 'LEGACY_BROWSER_ATTACHMENT',
           });
           return;

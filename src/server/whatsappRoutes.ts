@@ -807,7 +807,7 @@ export function registerWhatsappRoutes(app: Express): void {
       res.json(result);
     } catch (error) {
       if (error instanceof WhatsappNotFoundError) {
-        res.status(404).json({ error: 'Entidade ou motorista não encontrado' });
+        res.status(404).json({ error: 'Cadastro não encontrado.' });
         return;
       }
       if (error instanceof WhatsappValidationError) {

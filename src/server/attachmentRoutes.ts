@@ -145,7 +145,7 @@ function sendAttachmentError(res:Response,error:unknown):void{
   if(error instanceof AttachmentForbiddenError){res.status(403).json({error:'Forbidden'});return;}
   if(error instanceof AttachmentConflictError){res.status(409).json({error:error.message||'Attachment is linked and cannot be deleted'});return;}
   if(error instanceof AttachmentStorageProviderUnconfiguredError){res.status(503).json({error:`Este arquivo está armazenado no provedor ${error.provider}, que não está configurado neste ambiente. O registro permanece íntegro no banco de dados.`,code:'STORAGE_PROVIDER_UNCONFIGURED',provider:error.provider});return;}
-  if(error instanceof AttachmentStorageLegacyContentError){res.status(410).json({error:'Este anexo é um registro legado anterior à migração e não possui arquivo persistido no servidor.',code:'LEGACY_BROWSER_ATTACHMENT'});return;}
+  if(error instanceof AttachmentStorageLegacyContentError){res.status(410).json({error:'Este anexo veio do sistema antigo e o arquivo não foi trazido. O registro continua no sistema.',code:'LEGACY_BROWSER_ATTACHMENT'});return;}
   if(error instanceof AttachmentNotFoundError||error instanceof AttachmentStorageNotFoundError){res.status(404).json({error:'Not found'});return;}
   if(error instanceof AttachmentValidationError||error instanceof AttachmentStorageValidationError){res.status(400).json({error:'Invalid attachment request'});return;}
   if(error instanceof AttachmentStorageUnavailableError){res.status(503).json({error:'Attachment storage unavailable'});return;}

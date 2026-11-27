@@ -47,7 +47,7 @@ function sendError(res:Response,error:unknown):void{
   const message=error instanceof Error?error.message:'';
   const constraint=uniqueConstraint(error);
   if((error instanceof TrafficTicketConflictError&&message==='Auto de infração já cadastrado')||constraint==='uq_traffic_tickets_company_auto_canonical'){res.status(409).json({error:'Auto de infração já cadastrado'});return;}
-  if(constraint!==undefined){res.status(409).json({error:'Conflito ao cadastrar a multa'});return;}
+  if(constraint!==undefined){res.status(409).json({error:'Esta multa já está cadastrada.'});return;}
   if(error instanceof TrafficTicketValidationError){res.status(400).json({error:'Solicitação de multa inválida'});return;}
   if(error instanceof TrafficTicketForbiddenError||message.startsWith('Acesso negado:')){res.status(403).json({error:'Acesso negado'});return;}
   if(error instanceof TrafficTicketNotFoundError||message.includes('não encontrado')||message.includes('não encontrada')){res.status(404).json({error:'Registro não encontrado'});return;}

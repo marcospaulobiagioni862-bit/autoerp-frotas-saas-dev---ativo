@@ -137,13 +137,13 @@ export function registerPublicContractRoutes(app: Express): void {
     const rawToken = req.query.token;
     const token = typeof rawToken === 'string' ? rawToken.trim() : '';
     if (!token) {
-      res.status(401).json({ error: 'Token de compartilhamento não fornecido.' });
+      res.status(401).json({ error: 'O link está incompleto. Peça um link novo.' });
       return;
     }
 
     const verified = verifyContractShareToken(token);
     if (!verified || verified.contractId !== contractId) {
-      res.status(401).json({ error: 'Token de compartilhamento inválido ou expirado.' });
+      res.status(401).json({ error: 'Este link do contrato expirou ou não é válido.' });
       return;
     }
 

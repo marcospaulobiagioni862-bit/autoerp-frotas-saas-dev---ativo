@@ -128,7 +128,7 @@ export function registerAdminUserRoutes(app: Express): void {
     try {
       const { name, email, role, permissions, companyId, password } = req.body || {};
       if (!name || !email || !role) {
-        res.status(400).json({ error: 'Nome, email e papel são obrigatórios' });
+        res.status(400).json({ error: 'Nome, e-mail e perfil de acesso são obrigatórios.' });
         return;
       }
       res.status(201).json({

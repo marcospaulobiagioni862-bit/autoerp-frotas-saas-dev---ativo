@@ -198,7 +198,7 @@ function uniqueConstraint(error:unknown):string|undefined{
 function sendError(res:Response,error:unknown):void{
   const constraint=uniqueConstraint(error);
   if((error instanceof TrafficTicketConflictError&&error.message==='Auto de infração já cadastrado')||constraint==='uq_traffic_tickets_company_auto_canonical'){res.status(409).json({error:'Auto de infração já cadastrado'});return;}
-  if(constraint!==undefined){res.status(409).json({error:'Conflito ao confirmar a multa'});return;}
+  if(constraint!==undefined){res.status(409).json({error:'Esta multa já foi confirmada.'});return;}
   if(error instanceof ValidationError||error instanceof TrafficTicketValidationError){res.status(400).json({error:'Invalid traffic ticket document intake request'});return;}
   if(error instanceof TrafficTicketForbiddenError){res.status(403).json({error:'Forbidden'});return;}
   if(error instanceof NotFoundError||error instanceof TrafficTicketDocumentIntakeAiNotFoundError||error instanceof TrafficTicketNotFoundError){res.status(404).json({error:'Not found'});return;}

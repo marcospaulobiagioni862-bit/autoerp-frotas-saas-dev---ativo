@@ -153,7 +153,7 @@ export function registerDriverFormTokenRoutes(app: Express): void {
   app.get('/api/public/driver-form/:token', async (req: Request, res: Response) => {
     const tokenStr = typeof req.params.token === 'string' ? req.params.token.trim() : '';
     if (!tokenStr || tokenStr.length < 32) {
-      res.status(404).json({ error: 'Link de formulário inválido ou não encontrado.' });
+      res.status(404).json({ error: 'Este link de formulário não é válido ou expirou.' });
       return;
     }
 
@@ -166,7 +166,7 @@ export function registerDriverFormTokenRoutes(app: Express): void {
 
       const tokenRecord = rawRows[0];
       if (!tokenRecord) {
-        res.status(404).json({ error: 'Link de formulário não encontrado.' });
+        res.status(404).json({ error: 'Este link de formulário não é válido ou expirou.' });
         return;
       }
 
@@ -244,7 +244,7 @@ export function registerDriverFormTokenRoutes(app: Express): void {
   app.post('/api/public/driver-form/:token', async (req: Request, res: Response) => {
     const tokenStr = typeof req.params.token === 'string' ? req.params.token.trim() : '';
     if (!tokenStr || tokenStr.length < 32) {
-      res.status(404).json({ error: 'Link de formulário inválido.' });
+      res.status(404).json({ error: 'Este link de formulário não é válido ou expirou.' });
       return;
     }
 
@@ -257,7 +257,7 @@ export function registerDriverFormTokenRoutes(app: Express): void {
 
       const tokenRecord = rawRows[0];
       if (!tokenRecord) {
-        res.status(404).json({ error: 'Link de formulário não encontrado.' });
+        res.status(404).json({ error: 'Este link de formulário não é válido ou expirou.' });
         return;
       }
 

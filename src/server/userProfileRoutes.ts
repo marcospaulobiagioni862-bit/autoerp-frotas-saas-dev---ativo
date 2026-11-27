@@ -176,7 +176,7 @@ export function registerUserProfileRoutes(app: Express): void {
         .limit(1);
 
       if (!cred || !cred.passwordHash) {
-        res.status(400).json({ error: 'Credencial não configurada para este usuário' });
+        res.status(400).json({ error: 'Este usuário ainda não tem senha cadastrada.' });
         return;
       }
 
@@ -230,7 +230,7 @@ export function registerUserProfileRoutes(app: Express): void {
 
     const { avatarUrl } = req.body || {};
     if (!avatarUrl || typeof avatarUrl !== 'string') {
-      res.status(400).json({ error: 'Imagem de avatar inválida' });
+      res.status(400).json({ error: 'Imagem de perfil inválida.' });
       return;
     }
 
@@ -239,7 +239,7 @@ export function registerUserProfileRoutes(app: Express): void {
     const isHttpUrl = /^https?:\/\/[^\s$.?#].[^\s]*$/i.test(cleanAvatar);
 
     if (!isBase64Image && !isHttpUrl) {
-      res.status(400).json({ error: 'Formato de avatar inválido. Envie uma imagem válida (base64 ou URL HTTP/HTTPS)' });
+      res.status(400).json({ error: 'Não foi possível usar essa imagem. Envie um arquivo JPG ou PNG.' });
       return;
     }
 

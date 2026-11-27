@@ -32,6 +32,7 @@ const EMPRESA = 'co-ph138-http';
 const USUARIO = 'us-ph138-http';
 const EMAIL = 'ph138-http@exemplo.local';
 const SENHA_CERTA = 'Senha-Correta-ph138';
+const USUARIO_SEM_SENHA = 'us-ph138-sem-senha';
 
 const { db } = await import('../../db/index.js');
 const { sql } = await import('drizzle-orm');
@@ -57,6 +58,9 @@ const hash = await hashPassword(SENHA_CERTA);
 await db.execute(sql`INSERT INTO companies (id, name, document, status) VALUES (${EMPRESA}, 'Empresa PH-138 HTTP', '00000000000000', 'ACTIVE')`);
 await db.execute(sql`INSERT INTO users (id, company_id, name, email, role, active) VALUES (${USUARIO}, ${EMPRESA}, 'Usuario PH-138', ${EMAIL}, 'ADMIN', true)`);
 await db.execute(sql`INSERT INTO user_credentials (user_id, password_hash) VALUES (${USUARIO}, ${hash})`);
+// Segundo usuario, de proposito SEM credencial: exercita a mensagem reescrita
+// em 2026-11-27 ('Este usuario ainda nao tem senha cadastrada.').
+await db.execute(sql`INSERT INTO users (id, company_id, name, email, role, active) VALUES (${USUARIO_SEM_SENHA}, ${EMPRESA}, 'Usuario sem senha', ${'sem-senha-' + EMAIL}, 'ADMIN', true)`);
 
 // 3. Sobe o servidor de producao. O import executa startServer().
 await import('../../../server.js');
@@ -132,7 +136,19 @@ const h4 = await medir('H4 resposta de sucesso', '/api/attachments/storage/statu
 assert.equal(h4.status, 200, 'H4 deveria responder 200');
 assert.equal(h4.corpo.exibivel, undefined, 'H4: o middleware so pode tocar resposta de erro');
 
+// H5 — mensagem REESCRITA em 2026-11-27 (era 'Credencial nao configurada para
+// este usuario'). Troca de copy que nao atualize o catalogo desliga a exibicao
+// em silencio; aqui isso aparece como falha.
+const h5 = await medir('H5 copy reescrita em 27/11 (declarada)', '/api/me/change-password', {
+  method: 'POST',
+  headers: { 'x-user-id': USUARIO_SEM_SENHA },
+  body: JSON.stringify({ currentPassword: 'qualquer-coisa', newPassword: 'Outra-Senha-123456' }),
+});
+assert.equal(h5.status, 400, 'H5 deveria responder 400');
+assert.equal(h5.corpo.error, 'Este usuário ainda não tem senha cadastrada.', 'H5: a copy nova tem de ser a que o servidor devolve');
+assert.equal(h5.corpo.exibivel, true, 'H5: copy reescrita tem de seguir marcada — senao a troca de texto amordacou a mensagem');
+
 console.log(
-  `Medicao HTTP do PH-138: PASS (4 respostas medidas no caminho de rede, ${aplicadas} migrations reais, PGlite descartavel)`,
+  `Medicao HTTP do PH-138: PASS (5 respostas medidas no caminho de rede, ${aplicadas} migrations reais, PGlite descartavel)`,
 );
 process.exit(0);
