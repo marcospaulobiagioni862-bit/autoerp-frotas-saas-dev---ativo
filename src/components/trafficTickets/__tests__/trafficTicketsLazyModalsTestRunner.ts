@@ -122,7 +122,14 @@ assert.match(createInput, /source:TollPassageSource/, 'strict toll DTO must expl
 assert.match(tollSource, /accept="\.csv,text\/csv"/, 'Free Flow must expose a CSV-only file picker');
 assert.match(tollSource, /lines\.length-1>500/, 'CSV import must cap rows before sending');
 assert.match(tollSource, /file\.size>2_000_000/, 'CSV import must cap file size before parsing');
-assert.match(tollSource, /CSV contém cabeçalho não permitido/, 'CSV import must reject unexpected columns');
+// PH-138: a invariante olhava a REDACAO da mensagem, e a humanizacao de
+// 2026-11-18 a trocou por 'O CSV tem uma coluna que nao e aceita.',
+// quebrando a verificacao sem que nenhuma validacao tivesse saido do codigo.
+// Reapontada para a CHECAGEM, que e a parte estavel: a comparacao do
+// cabecalho contra a lista de colunas aceitas. Continua pegando a remocao
+// da validacao sem prender o texto que o usuario le (CLAUDE.md 3.2-b).
+assert.match(tollSource, /headers\.some\(header=>!allowed\.has\(header\)\)+throw new/, 'CSV import must reject unexpected columns');
+assert.match(tollSource, /new Set\(headers\)\.size!==headers\.length\)throw new/, 'CSV import must reject duplicated columns');
 assert.match(tollSource, /const rows=parseCsv\(await file\.text\(\)\)/, 'CSV must be fully parsed before the first create request');
 assert.match(tollSource, /source:'CSV'/, 'CSV rows must be explicitly tagged as CSV origin');
 assert.match(tollSource, /for\(const row of rows\)\{const result=await TollPassageClient\.create\(row\)/, 'validated CSV rows must reuse authoritative create semantics');

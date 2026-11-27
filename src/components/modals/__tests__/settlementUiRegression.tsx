@@ -10,7 +10,7 @@ import { FinanceHubView } from '../../finance/FinanceHubView';
 import { PayablesView } from '../../finance/PayablesView';
 import { ReceivablesView } from '../../finance/ReceivablesView';
 import { FinancialObligationDetailsModal } from '../../finance/FinancialObligationDetailsModal';
-import { FinanceSettlementClient } from '../../../api/financeSettlementClient';
+import { FinanceSettlementApiError, FinanceSettlementClient } from '../../../api/financeSettlementClient';
 import { FinanceObligationClient } from '../../../api/financeObligationClient';
 import { FinanceTransactionClient } from '../../../api/financeTransactionClient';
 import { TrafficTicketClient } from '../../../api/trafficTicketClient';
@@ -108,7 +108,12 @@ for (const kind of ['Receipt', 'Payment'] as const) {
  assert.equal(confirmation(tree).props.isLoading, true);
  await act(async () => { confirmation(tree).props.onCancel(); });
  assert(confirmation(tree), 'cannot close confirmation while processing');
- await act(async () => { pending.reject(new Error('Servidor recusou')); await first; });
+  // PH-138: antes bastava um Error cru, porque a tela exibia err.message de
+  // qualquer erro — inclusive texto tecnico em ingles, que e o defeito que o
+  // card fechou. O fluxo real nunca produz Error cru aqui: o cliente lanca
+  // FinanceSettlementApiError com a declaracao que veio do servidor. O teste
+  // passa a simular isso, e segue exigindo que o motivo da recusa apareca.
+ await act(async () => { pending.reject(new FinanceSettlementApiError(409, 'Servidor recusou', true)); await first; });
  assert.equal(success, 0, 'server error must not refresh as a successful settlement');
  assert.equal(closed, 0);
  assert(JSON.stringify(tree.toJSON()).includes('Servidor recusou'));
@@ -141,7 +146,7 @@ for (const kind of ['Receipt', 'Payment'] as const) {
  amount: 300, description: 'Movimento confirmado', transactionDate: '2099-10-01', createdAt: '2099-10-01' }] as any : [];
  };
  FinanceSettlementClient[kind === 'Receipt' ? 'registerReceipt' : 'registerPayment'] = async (_id, command) => {
- if (rejectNext) { rejectNext = false; throw new Error('Falha sem liquidação'); }
+ if (rejectNext) { rejectNext = false; throw new FinanceSettlementApiError(409, 'Falha sem liquidação', true); }  // PH-138: o fluxo real lanca o erro do cliente, com a declaracao do servidor
  writes++;
  persisted = { ...persisted, paidAmount: command.paymentAmount, balanceAmount: 500 - command.paymentAmount, status: 'PARTIALLY_PAID' };
  };

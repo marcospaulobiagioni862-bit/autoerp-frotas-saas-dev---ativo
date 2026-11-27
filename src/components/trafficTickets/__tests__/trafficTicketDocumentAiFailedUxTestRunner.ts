@@ -30,7 +30,7 @@ const { act } = TestRenderer;
 const friendly='Auto de infração já cadastrado';
 const originalFetch=globalThis.fetch;
 let requests=0;
-globalThis.fetch=async()=>{requests++;return new Response(JSON.stringify({error:friendly}),{status:409,headers:{'content-type':'application/json'}});};
+globalThis.fetch=async()=>{requests++;return new Response(JSON.stringify({error:friendly,exibivel:true}),{status:409,headers:{'content-type':'application/json'}});/* PH-138: o servidor real acrescenta exibivel:true porque a mensagem esta no catalogo; sem isso o teste simula um corpo que a producao nao devolve */};
 const vehicle:any={id:'vehicle',plate:'ABC1D23',brand:'Brand',model:'Model'};
 VehicleClient.list=async()=>[vehicle];DriverClient.list=async()=>[];
 TrafficTicketClient.categories=async()=>[{id:'expense',name:'Multas de trânsito',type:'BOTH'}];

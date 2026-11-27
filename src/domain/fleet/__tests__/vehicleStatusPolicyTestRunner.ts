@@ -106,9 +106,14 @@ assert.match(lifecycleRoute, /finalKm < existing\.currentKm/, 'sale must reject 
 assert.match(lifecycleRoute, /status: VehicleStatus\.SOLD/, 'sale must persist canonical SOLD status');
 assert.match(lifecycleRoute, /INSERT INTO vehicle_lifecycle_events/, 'sale metadata must be durable');
 assert.match(lifecycleRoute, /getAuditLogRepo\(\)\.create/, 'sale must be auditable');
+// PH-138: esta invariante casava a REDACAO da mensagem ('dedicated vehicle
+// lifecycle action'), que foi traduzida para portugues pelo card. Nenhuma
+// guarda saiu do codigo. Reapontada para a guarda em si — a condicao dos dois
+// status terminais devolvendo 400 — que e o que ela quer proteger, sem prender
+// o texto que o usuario le (CLAUDE.md 3.2-b).
 assert.match(
   vehicleRoutes,
-  /status === VehicleStatus\.SOLD \|\| status === VehicleStatus\.ARCHIVED[\s\S]*dedicated vehicle lifecycle action/,
+  /status === VehicleStatus\.SOLD \|\| status === VehicleStatus\.ARCHIVED\)[\s\S]{0,60}res\.status\(400\)/,
   'generic status mutation must not bypass terminal lifecycle metadata',
 );
 assert.match(vehicleClient, /static async markSold\(/, 'authorized client must expose the dedicated sale action');

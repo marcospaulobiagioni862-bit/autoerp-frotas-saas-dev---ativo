@@ -105,6 +105,37 @@ export const MENSAGENS_DO_USUARIO: readonly string[] = [
   // --- recurso de IA desligado neste ambiente
   'Análise automática de documento veicular indisponível neste ambiente.',
   'Análise automática de multa indisponível neste ambiente.',
+
+  // --- contrato: estado ou modelo nao permite a operacao (acrescentadas em
+  // 2026-11-27; a varredura do dia mediu 42 mensagens em portugues fora do
+  // catalogo e estas 22 passam no criterio de inclusao, ou seja, estavam sendo
+  // engolidas pelo proprio card que existe para nao engolir mensagem boa)
+  'O status atual do contrato não permite esta operação.',
+  'Os dados ou o artefato do contrato não são elegíveis para esta operação.',
+  'Contrato, modelo vinculado ou recurso necessário não foi encontrado.',
+  'O contrato ou o modelo vinculado não está elegível para geração neste estado.',
+  'O contrato não possui um dos modelos padrão vinculado.',
+  'O modelo vinculado ao contrato não foi encontrado.',
+  'O modelo vinculado ao contrato não está ativo ou atual.',
+  'Não foi possível validar o modelo vinculado ao contrato.',
+  'O armazenamento de documentos está temporariamente indisponível.',
+  'Muitas requisições para visualização deste contrato. Tente novamente em alguns minutos.',
+  'Muitas requisições para visualização de contratos. Tente novamente em alguns minutos.',
+
+  // --- formulario publico do motorista: quem le e o motorista, sem sessao
+  'Este formulário já foi preenchido e enviado anteriormente. O link era de uso único e já foi encerrado.',
+  'Este formulário já foi enviado anteriormente. O link era de uso único.',
+  'Este link expirou após 24 horas de validade. Entre em contato com a locadora para receber um novo link.',
+  'Este link expirou após 24 horas de validade.',
+  'É obrigatório aceitar o termo de consentimento da LGPD para registrar dados médicos e de emergência.',
+
+  // --- cadastro que ja existe, ou entrada que o usuario corrige
+  'Esta CNH já está cadastrada. Abra o cadastro existente antes de substituir ou reenviar o documento.',
+  'Já existe uma conta ativa com este nome.',
+  'Nome da conta financeira é obrigatório',
+  'Já existem títulos de IPVA gerados para este veículo no ano informado.',
+  'Atualmente o preset oficial é suportado apenas para UF = SP',
+  'Análise automática de CNH indisponível neste ambiente. Configure o Document AI antes de tentar novamente.',
 ];
 
 /**
