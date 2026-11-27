@@ -79,7 +79,7 @@ export const ContractExecutionPanel: React.FC<ContractExecutionPanelProps> = ({ 
  await onChanged();
  await load();
  } catch (caught) {
- setError(caught instanceof Error ? caught.message : 'Não foi possível vincular o modelo.');
+ setError(messageForUser(caught, 'Não foi possível vincular o modelo.'));
  } finally {
  setLinkingTemplate(false);
  }

@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { Home, Bot, CheckCircle2, AlertCircle } from 'lucide-react';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -40,7 +41,7 @@ export function DriverResidencePrefillButton({ driverId, onApply }: DriverReside
     } catch (error: unknown) {
       setMessage({
         kind: 'error',
-        text: error instanceof Error ? error.message : 'Não foi possível ler o comprovante de residência.',
+        text: messageForUser(error, 'Não foi possível ler o comprovante de residência.'),
       });
     } finally {
       setLoading(false);

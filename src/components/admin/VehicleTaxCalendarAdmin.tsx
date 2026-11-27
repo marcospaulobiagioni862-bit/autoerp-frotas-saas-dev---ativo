@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
 import { CalendarClock, Zap } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -54,7 +55,7 @@ export function VehicleTaxCalendarAdmin(): React.ReactElement {
       if (uf !== 'SP') setUf('SP');
       await load();
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Não foi possível aplicar o calendário oficial de SP.');
+      setMessage(messageForUser(err, 'Não foi possível aplicar o calendário oficial de SP.'));
     } finally {
       setApplyingPreset(false);
     }

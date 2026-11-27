@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useState } from 'react';
 import { ModalContainer } from '../ui/ModalContainer';
 import { Input } from '../ui/Input';
@@ -52,7 +53,7 @@ export const QuickAccountModal: React.FC<QuickAccountModalProps> = ({
       onAccountCreated(created);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao cadastrar conta financeira.');
+      setError(messageForUser(err, 'Erro ao cadastrar conta financeira.'));
     } finally {
       setIsSubmitting(false);
     }

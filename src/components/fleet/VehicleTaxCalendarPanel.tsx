@@ -1,3 +1,4 @@
+import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, AlertTriangle, CheckCircle2, Coins, AlertCircle, CheckCircle } from 'lucide-react';
 import {
@@ -76,14 +77,17 @@ export function VehicleTaxCalendarPanel({ plate, uf, vehicleId }: Props): React.
       });
       setTotalAmount(0);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao gerar títulos de IPVA.';
-      if (msg.includes('409') || msg.toLowerCase().includes('já existem')) {
+      // Texto tecnico lido APENAS para classificar (o cliente embute o status
+      // HTTP na mensagem). Nunca vai a tela: o que o usuario le sai do
+      // messageForUser abaixo. PH-138.
+      const tecnico = err instanceof Error ? err.message : '';
+      if (tecnico.includes('409') || tecnico.toLowerCase().includes('já existem')) {
         setGenerateMessage({
           type: 'info',
           text: 'Já existem contas a pagar de IPVA geradas para este veículo neste ano.',
         });
       } else {
-        setGenerateMessage({ type: 'error', text: msg });
+        setGenerateMessage({ type: 'error', text: messageForUser(err, 'Erro ao gerar títulos de IPVA.') });
       }
     } finally {
       setGenerating(false);

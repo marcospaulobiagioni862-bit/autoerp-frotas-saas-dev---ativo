@@ -256,7 +256,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  return URL.createObjectURL(blob);
  });
  } catch (err: unknown) {
- setResidenceActionError(err instanceof Error ? err.message : 'Não foi possível abrir o comprovante.');
+ setResidenceActionError(messageForUser(err, 'Não foi possível abrir o comprovante.'));
  }
  };
 
@@ -274,7 +274,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  anchor.remove();
  URL.revokeObjectURL(url);
  } catch (err: unknown) {
- setResidenceActionError(err instanceof Error ? err.message : 'Não foi possível baixar o comprovante.');
+ setResidenceActionError(messageForUser(err, 'Não foi possível baixar o comprovante.'));
  }
  };
 
