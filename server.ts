@@ -14,6 +14,7 @@ import express from 'express';
 import { Request, Response, NextFunction } from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { jwtVerify } from 'jose';
 import path from 'path';
 import { db } from './src/db/index';
 import { companies, users } from './src/db/schema';
@@ -22,6 +23,11 @@ import { PostgresAuthCredentialRepository } from './src/db/repositories/postgres
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { verifyPassword } from './src/server/password';
 import { recordCredentialAuditEvent } from './src/server/credentialAudit';
+import {
+  extractAuthRequestMetadata,
+  recordAuthAccessEvent,
+  type AuthAccessOutcome,
+} from './src/server/authAccessAudit';
 import { registerBootstrapRoutes } from './src/server/bootstrapRoutes';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -301,6 +307,12 @@ async function startServer() {
   // resolved from exactly one ACTIVE company by CNPJ/document or trade name;
   // users and credentials are read only after app.current_tenant is established.
   app.post('/api/auth/login', loginGlobalRateLimiter, loginAccountRateLimiter, async (req: Request, res: Response) => {
+    const authMeta = extractAuthRequestMetadata(req);
+    let auditOutcome: AuthAccessOutcome = 'INVALID_CREDENTIALS';
+    let auditCompanyId: string | null = null;
+    let auditUserId: string | null = null;
+    let auditEmail: string | null = null;
+
     try {
       const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -311,7 +323,10 @@ async function startServer() {
         ? req.body.companyId.trim()
         : undefined;
 
+      auditEmail = email || null;
+
       if (!email || !password) {
+        auditOutcome = 'INVALID_CREDENTIALS';
         throw new InvalidLoginError();
       }
 
@@ -334,9 +349,11 @@ async function startServer() {
           .limit(2);
 
         if (companyRows.length !== 1) {
+          auditOutcome = 'UNKNOWN_COMPANY';
           throw new InvalidLoginError();
         }
         resolvedCompany = companyRows[0];
+        auditCompanyId = resolvedCompany.id;
       } else if (companyId) {
         const companyRows = await db
           .select()
@@ -345,12 +362,15 @@ async function startServer() {
           .limit(1);
 
         if (companyRows.length !== 1) {
+          auditOutcome = 'UNKNOWN_COMPANY';
           throw new InvalidLoginError();
         }
         resolvedCompany = companyRows[0];
+        auditCompanyId = resolvedCompany.id;
       }
 
-      // 1. Identidade única do usuário em users
+      // 1. Identidade única do usuário em users (sem filtrar active no WHERE
+      // para distinguir INACTIVE_USER na auditoria mantendo resposta HTTP 401 genérica)
       const userRows = await db
         .select({
           id: users.id,
@@ -362,13 +382,23 @@ async function startServer() {
           legacyPermissions: users.permissions,
         })
         .from(users)
-        .where(and(eq(users.active, true), sql`lower(${users.email}) = ${email}`))
+        .where(sql`lower(${users.email}) = ${email}`)
         .limit(2);
 
       if (userRows.length !== 1) {
+        auditOutcome = 'INVALID_CREDENTIALS';
         throw new InvalidLoginError();
       }
       const user = userRows[0];
+      auditUserId = user.id;
+      if (!auditCompanyId && user.legacyCompanyId) {
+        auditCompanyId = user.legacyCompanyId;
+      }
+
+      if (user.active !== true) {
+        auditOutcome = 'INACTIVE_USER';
+        throw new InvalidLoginError();
+      }
 
       // 2. Validação da credencial única do usuário em user_credentials
       const credential = await db.transaction(async (tx) => {
@@ -377,6 +407,7 @@ async function startServer() {
       });
 
       if (!credential?.passwordHash || !(await verifyPassword(password, credential.passwordHash))) {
+        auditOutcome = 'INVALID_CREDENTIALS';
         throw new InvalidLoginError();
       }
 
@@ -396,21 +427,22 @@ async function startServer() {
           .where(
             and(
               eq(userCompanyMemberships.userId, user.id),
-              eq(userCompanyMemberships.companyId, resolvedCompany.id),
-              eq(userCompanyMemberships.active, true)
+              eq(userCompanyMemberships.companyId, resolvedCompany.id)
             )
           )
           .limit(1) : [];
 
-        let targetRole: string | undefined = memberRows[0]?.role;
-        let targetPermissions: string[] = memberRows[0]?.permissions || [];
+        const membership = memberRows[0];
+        let targetRole: string | undefined = membership?.active ? membership.role : undefined;
+        let targetPermissions: string[] = membership?.active ? (membership.permissions || []) : [];
 
-        if (!targetRole && user.legacyCompanyId === resolvedCompany.id) {
+        if (!targetRole && !membership && user.legacyCompanyId === resolvedCompany.id) {
           targetRole = user.legacyRole;
           targetPermissions = Array.isArray(user.legacyPermissions) ? user.legacyPermissions : [];
         }
 
         if (!targetRole) {
+          auditOutcome = membership && !membership.active ? 'INACTIVE_USER' : 'UNKNOWN_COMPANY';
           throw new InvalidLoginError();
         }
 
@@ -461,6 +493,7 @@ async function startServer() {
         }
 
         if (activeMemberships.length === 0) {
+          auditOutcome = 'UNKNOWN_COMPANY';
           throw new InvalidLoginError();
         }
 
@@ -494,6 +527,15 @@ async function startServer() {
           maxAgeSeconds: SESSION_TTL_SECONDS,
         })
       );
+
+      await recordAuthAccessEvent({
+        resultado: 'SUCCESS',
+        companyId: principal.companyId,
+        userId: principal.userId,
+        emailTentado: user.email,
+        ...authMeta,
+      });
+
       res.json({
         user: principal,
         expiresInSeconds: SESSION_TTL_SECONDS,
@@ -502,12 +544,67 @@ async function startServer() {
       if (!(error instanceof InvalidLoginError)) {
         console.error('AUTOERP_LOGIN_FAILURE', error);
       }
+      await recordAuthAccessEvent({
+        resultado: auditOutcome,
+        companyId: auditCompanyId,
+        userId: auditUserId,
+        emailTentado: auditEmail,
+        ...authMeta,
+      });
       res.status(401).json({ error: 'E-mail ou senha incorretos.' });
     }
   });
 
   // Logout is idempotent and does not need to reveal whether a session existed.
-  app.post('/api/auth/logout', (_req: Request, res: Response) => {
+  app.post('/api/auth/logout', async (req: Request, res: Response) => {
+    const authMeta = extractAuthRequestMetadata(req);
+    let logoutUserId: string | null = null;
+    let logoutCompanyId: string | null = null;
+    let logoutEmail: string | null = null;
+
+    try {
+      const cookieToken = extractSessionTokenFromCookie(req.headers.cookie);
+      const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : undefined;
+      const rawToken = cookieToken || bearerToken;
+      const jwtConfig = getJwtConfig();
+
+      if (rawToken && jwtConfig.secret && jwtConfig.issuer && jwtConfig.audience) {
+        const { payload } = await jwtVerify(rawToken, new TextEncoder().encode(jwtConfig.secret), {
+          issuer: jwtConfig.issuer,
+          audience: jwtConfig.audience,
+        });
+        const payloadRecord = payload as Record<string, unknown>;
+        if (typeof payloadRecord.userId === 'string' && payloadRecord.userId.trim()) {
+          logoutUserId = payloadRecord.userId.trim();
+        }
+        if (typeof payloadRecord.companyId === 'string' && payloadRecord.companyId.trim()) {
+          logoutCompanyId = payloadRecord.companyId.trim();
+        }
+      }
+
+      if (logoutUserId) {
+        const rows = await db
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, logoutUserId))
+          .limit(1);
+        if (rows[0]?.email) {
+          logoutEmail = rows[0].email;
+        }
+      }
+    } catch {
+      // Logout permanece idempotente mesmo com cookie expirado/invalido ou falha de leitura.
+    }
+
+    await recordAuthAccessEvent({
+      resultado: 'LOGOUT',
+      companyId: logoutCompanyId,
+      userId: logoutUserId,
+      emailTentado: logoutEmail,
+      ...authMeta,
+    });
+
     res.setHeader('Set-Cookie', buildExpiredSessionCookie(isSecureCookieRuntime()));
     res.status(204).end();
   });

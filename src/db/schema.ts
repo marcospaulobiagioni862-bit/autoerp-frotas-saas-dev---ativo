@@ -48,6 +48,7 @@ export const users = pgTable('users', {
   avatarUrl: text('avatar_url'),
   active: boolean('active').notNull().default(true),
   permissions: text('permissions').array(),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true, mode: 'string' }),
   createdAt: timestamp('created_at', { mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { mode: 'string' }).notNull().defaultNow(),
 });

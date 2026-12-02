@@ -8,8 +8,28 @@ export interface AdminUserDto {
   avatarUrl?: string;
   active: boolean;
   permissions: string[];
+  lastLoginAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type AuthAccessOutcomeDto =
+  | 'SUCCESS'
+  | 'INVALID_CREDENTIALS'
+  | 'INACTIVE_USER'
+  | 'UNKNOWN_COMPANY'
+  | 'LOGOUT';
+
+export interface AuthAccessLogDto {
+  id: string;
+  userId: string | null;
+  userName: string | null;
+  emailAttempted: string | null;
+  outcome: AuthAccessOutcomeDto;
+  ipAddress: string | null;
+  userAgent: string | null;
+  correlationId: string | null;
+  timestamp: string;
 }
 
 export interface CreateAdminUserInput {
@@ -61,8 +81,40 @@ function parseUser(value: unknown): AdminUserDto {
     permissions: [...row.permissions] as string[],
     phone: typeof row.phone === 'string' ? row.phone : undefined,
     avatarUrl: typeof row.avatarUrl === 'string' ? row.avatarUrl : undefined,
+    lastLoginAt: typeof row.lastLoginAt === 'string' ? row.lastLoginAt : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+  };
+}
+
+const VALID_ACCESS_OUTCOMES = new Set<AuthAccessOutcomeDto>([
+  'SUCCESS',
+  'INVALID_CREDENTIALS',
+  'INACTIVE_USER',
+  'UNKNOWN_COMPANY',
+  'LOGOUT',
+]);
+
+function parseAccessLog(value: unknown): AuthAccessLogDto {
+  const row = record(value);
+  if (
+    typeof row.id !== 'string' ||
+    typeof row.outcome !== 'string' ||
+    !VALID_ACCESS_OUTCOMES.has(row.outcome as AuthAccessOutcomeDto) ||
+    typeof row.timestamp !== 'string'
+  ) {
+    throw new Error('Invalid access log administration response');
+  }
+  return {
+    id: row.id,
+    userId: typeof row.userId === 'string' ? row.userId : null,
+    userName: typeof row.userName === 'string' ? row.userName : null,
+    emailAttempted: typeof row.emailAttempted === 'string' ? row.emailAttempted : null,
+    outcome: row.outcome as AuthAccessOutcomeDto,
+    ipAddress: typeof row.ipAddress === 'string' ? row.ipAddress : null,
+    userAgent: typeof row.userAgent === 'string' ? row.userAgent : null,
+    correlationId: typeof row.correlationId === 'string' ? row.correlationId : null,
+    timestamp: row.timestamp,
   };
 }
 
@@ -87,6 +139,13 @@ export class AdminUserClient {
     const payload = record(await request('/api/admin/users'));
     if (!Array.isArray(payload.items)) throw new Error('Invalid user administration response');
     return payload.items.map(parseUser);
+  }
+
+  static async listAccessLogs(limit = 30): Promise<AuthAccessLogDto[]> {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(Number(limit) || 30)));
+    const payload = record(await request(`/api/admin/access-logs?limit=${safeLimit}`));
+    if (!Array.isArray(payload.items)) throw new Error('Invalid access log administration response');
+    return payload.items.map(parseAccessLog);
   }
 
   static async setUserActive(id: string, active: boolean): Promise<AdminUserDto> {

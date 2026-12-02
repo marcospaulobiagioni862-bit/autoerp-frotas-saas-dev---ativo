@@ -100,6 +100,18 @@ export function registerAdminUserRoutes(app: Express): void {
     }
   });
 
+  app.get('/api/admin/access-logs', async (req, res) => {
+    const p = requirePrincipal(req, res);
+    if (!p) return;
+    try {
+      const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.floor(rawLimit))) : 50;
+      res.json({ items: await AdminUserAuthority.listAccessLogs(actorFrom(p), limit) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
   app.patch('/api/admin/users/:id/status', async (req, res) => {
     const p = requirePrincipal(req, res);
     if (!p) return;

@@ -1,7 +1,12 @@
 import { messageForUser } from '../../api/apiErrorPresentation';
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Building2, LockKeyhole, Pencil, RefreshCw, Shield, ShieldCheck, UserPlus, Users } from 'lucide-react';
-import { AdminUserClient, type AdminUserDto } from '../../api/adminUserClient';
+import { AlertTriangle, Building2, Clock, LockKeyhole, Pencil, RefreshCw, Shield, ShieldCheck, UserPlus, Users } from 'lucide-react';
+import {
+  AdminUserClient,
+  type AdminUserDto,
+  type AuthAccessLogDto,
+  type AuthAccessOutcomeDto,
+} from '../../api/adminUserClient';
 import { Badge, Button, Card } from '../ui';
 import { ProductionTenantProfileView } from './ProductionTenantProfileView';
 import { UserPermissionsModal } from './UserPermissionsModal';
@@ -10,9 +15,41 @@ import { EditUserModal } from './EditUserModal';
 
 type AdministrationTab = 'users' | 'tenant';
 
+function formatAccessTimestamp(value?: string | null): string {
+  if (!value) return 'Nunca registrado';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return 'Nunca registrado';
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(parsed);
+}
+
+function outcomePresentation(outcome: AuthAccessOutcomeDto): { label: string; className: string } {
+  switch (outcome) {
+    case 'SUCCESS':
+      return { label: 'Login realizado', className: 'border-success-border bg-success-bg text-success-text' };
+    case 'LOGOUT':
+      return { label: 'Saída (Logout)', className: 'border-graphite-200 bg-graphite-50 text-graphite-700 dark:border-graphite-700 dark:bg-graphite-800 dark:text-graphite-300' };
+    case 'INACTIVE_USER':
+      return { label: 'Usuário inativo', className: 'border-warning-border bg-warning-bg text-warning-text' };
+    case 'UNKNOWN_COMPANY':
+      return { label: 'Empresa inválida', className: 'border-warning-border bg-warning-bg text-warning-text' };
+    case 'INVALID_CREDENTIALS':
+    default:
+      return { label: 'Credenciais inválidas', className: 'border-error-border bg-error-bg text-error-text' };
+  }
+}
+
 export const ProductionUserAdministrationView: React.FC = () => {
  const [activeTab, setActiveTab] = useState<AdministrationTab>('users');
  const [users, setUsers] = useState<AdminUserDto[]>([]);
+ const [accessLogs, setAccessLogs] = useState<AuthAccessLogDto[]>([]);
+ const [accessLogsError, setAccessLogsError] = useState<string | null>(null);
  const [loading, setLoading] = useState(true);
  const [mutatingId, setMutatingId] = useState<string | null>(null);
  const [permissionModalUser, setPermissionModalUser] = useState<AdminUserDto | null>(null);
@@ -24,10 +61,19 @@ export const ProductionUserAdministrationView: React.FC = () => {
  const load = async () => {
  setLoading(true);
  setError(null);
+ setAccessLogsError(null);
  try {
- setUsers(await AdminUserClient.listUsers());
+ const loadedUsers = await AdminUserClient.listUsers();
+ setUsers(loadedUsers);
+ try {
+ setAccessLogs(await AdminUserClient.listAccessLogs(30));
+ } catch (cause) {
+ setAccessLogs([]);
+ setAccessLogsError(messageForUser(cause, 'Falha ao carregar histórico de acessos.'));
+ }
  } catch (cause) {
  setUsers([]);
+ setAccessLogs([]);
  setError(messageForUser(cause, 'Falha ao carregar usuários.'));
  } finally {
  setLoading(false);
@@ -175,7 +221,13 @@ export const ProductionUserAdministrationView: React.FC = () => {
   <span>{user.email}</span>
   {user.phone && <span className="text-xs text-graphite-500">· 📞 {user.phone}</span>}
  </div>
- <div className="mt-1 text-xs text-graphite-400">ID: {user.id}</div>
+ <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-graphite-500 dark:text-graphite-400">
+  <span className="inline-flex items-center gap-1">
+   <Clock className="h-3.5 w-3.5" />
+   Último acesso: <strong className="font-medium text-graphite-700 dark:text-graphite-200">{formatAccessTimestamp(user.lastLoginAt)}</strong>
+  </span>
+  <span className="text-graphite-400">ID: {user.id}</span>
+ </div>
  </div>
  <div className="flex items-center gap-2">
  <Button
@@ -205,6 +257,50 @@ export const ProductionUserAdministrationView: React.FC = () => {
  </div>
  </div>
  ))}
+ </div>
+ )}
+ </Card>
+
+ <Card className="overflow-hidden">
+ <div className="border-b border-graphite-200 p-4 dark:border-graphite-800">
+ <h3 className="font-semibold text-graphite-900 dark:text-graphite-100">Histórico recente de acessos</h3>
+ <p className="text-xs text-graphite-500">
+ Registros de entrada, saída e tentativas de login desta empresa (retenção LGPD de 180 dias; senhas nunca são armazenadas).
+ </p>
+ </div>
+
+ {accessLogsError ? (
+ <div className="p-4 text-sm text-error-text">{accessLogsError}</div>
+ ) : loading ? (
+ <div className="flex items-center justify-center p-8 text-sm text-graphite-500">
+ <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> Carregando histórico de acessos...
+ </div>
+ ) : accessLogs.length === 0 ? (
+ <div className="p-8 text-center text-sm text-graphite-500">Nenhum evento de acesso registrado ainda.</div>
+ ) : (
+ <div className="divide-y divide-graphite-200 dark:divide-graphite-800">
+ {accessLogs.map((log) => {
+ const badge = outcomePresentation(log.outcome);
+ return (
+ <div key={log.id} className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
+ <div className="min-w-0">
+ <div className="flex flex-wrap items-center gap-2">
+ <Badge className={badge.className}>{badge.label}</Badge>
+ <span className="text-sm font-medium text-graphite-900 dark:text-graphite-100">
+ {log.userName || log.emailAttempted || 'Usuário não identificado'}
+ </span>
+ {log.userName && log.emailAttempted && (
+ <span className="text-xs text-graphite-500">({log.emailAttempted})</span>
+ )}
+ </div>
+ <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-graphite-500">
+ <span>{formatAccessTimestamp(log.timestamp)}</span>
+ {log.ipAddress && <span>IP: {log.ipAddress}</span>}
+ </div>
+ </div>
+ </div>
+ );
+ })}
  </div>
  )}
  </Card>

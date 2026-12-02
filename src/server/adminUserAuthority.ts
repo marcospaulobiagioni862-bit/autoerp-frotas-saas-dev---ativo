@@ -7,6 +7,7 @@ import { AuditAction } from '../types/enums';
 import { getDefaultPermissionsForRole } from './rolePresets';
 import { hashPassword } from './password';
 import { recordCredentialAuditEvent } from './credentialAudit';
+import { listCompanyAuthAccessLogs, type AuthAccessLogItem } from './authAccessAudit';
 
 export interface AdminUserActor {
   companyId: string;
@@ -24,6 +25,7 @@ export interface AdminUserRecord {
   role: string;
   active: boolean;
   permissions: string[];
+  lastLoginAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -72,6 +74,7 @@ function sanitizeUser(row: any): AdminUserRecord {
     role: row.role,
     active: Boolean(row.active),
     permissions: Array.isArray(row.permissions) ? [...row.permissions] : [],
+    lastLoginAt: row.lastLoginAt ? String(row.lastLoginAt) : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -133,6 +136,7 @@ export class AdminUserAuthority {
     return await UnitOfWork.run(actor.companyId, async (txContext: any) => {
       const tx = txContext.getRawTransaction();
       const hasTable = await hasMembershipsTable(tx);
+      const hasLastLogin = await hasColumn(tx, 'users', 'last_login_at');
       if (hasTable) {
         const rows = await tx
           .select({
@@ -142,6 +146,7 @@ export class AdminUserAuthority {
             role: userCompanyMemberships.role,
             active: userCompanyMemberships.active,
             permissions: userCompanyMemberships.permissions,
+            ...(hasLastLogin ? { lastLoginAt: users.lastLoginAt } : {}),
             createdAt: userCompanyMemberships.createdAt,
             updatedAt: userCompanyMemberships.updatedAt,
           })
@@ -157,7 +162,17 @@ export class AdminUserAuthority {
       }
 
       const fallbackRows = await tx
-        .select()
+        .select({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          role: users.role,
+          active: users.active,
+          permissions: users.permissions,
+          ...(hasLastLogin ? { lastLoginAt: users.lastLoginAt } : {}),
+          createdAt: users.createdAt,
+          updatedAt: users.updatedAt,
+        })
         .from(users)
         .where(eq(users.companyId, actor.companyId));
 
@@ -165,6 +180,11 @@ export class AdminUserAuthority {
         a.name.localeCompare(b.name, 'pt-BR') || a.id.localeCompare(b.id)
       );
     });
+  }
+
+  static async listAccessLogs(actor: AdminUserActor, limit = 50): Promise<AuthAccessLogItem[]> {
+    assertCanManageUsers(actor);
+    return await listCompanyAuthAccessLogs(actor.companyId, limit);
   }
 
   static async setActive(

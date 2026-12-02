@@ -27,7 +27,25 @@ export const userCompanyMemberships = pgTable('user_company_memberships', {
   userIndex: index('idx_ucm_user').on(table.userId, table.active),
 }));
 
+export const authAccessLogs = pgTable('auth_access_logs', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id').references(() => companies.id, { onDelete: 'set null' }),
+  userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
+  emailTentado: text('email_tentado'),
+  resultado: text('resultado').notNull(),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  correlationId: text('correlation_id'),
+  timestamp: timestamp('timestamp', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (table) => ({
+  companyTsIndex: index('idx_auth_access_logs_company_ts').on(table.companyId, table.timestamp),
+  userTsIndex: index('idx_auth_access_logs_user_ts').on(table.userId, table.timestamp),
+  tsIndex: index('idx_auth_access_logs_timestamp').on(table.timestamp),
+}));
+
 export type UserCredentialRow = typeof userCredentials.$inferSelect;
 export type NewUserCredentialRow = typeof userCredentials.$inferInsert;
 export type UserCompanyMembershipRow = typeof userCompanyMemberships.$inferSelect;
 export type NewUserCompanyMembershipRow = typeof userCompanyMemberships.$inferInsert;
+export type AuthAccessLogRow = typeof authAccessLogs.$inferSelect;
+export type NewAuthAccessLogRow = typeof authAccessLogs.$inferInsert;
