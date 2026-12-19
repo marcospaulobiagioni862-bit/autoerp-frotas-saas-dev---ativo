@@ -79,6 +79,7 @@
     "test:contract-template-single-current": "tsx src/components/contracts/__tests__/contractTemplateSingleCurrentRegression.ts",
     "test:driver-details-documents-ux": "tsx src/components/drivers/__tests__/driverDetailsDocumentsUxTestRunner.ts",
     "test:driver-form-unsaved-changes": "tsx src/components/drivers/__tests__/driverFormUnsavedChangesRegression.tsx",
+    "test:driver-form-async-race": "tsx src/components/drivers/__tests__/driverFormAsyncRaceRegression.tsx",
     "test:phone-zip-mask": "tsx src/components/drivers/__tests__/phoneAndZipCodeMaskRegression.ts",
     "test:driver-cnh-side-by-side": "tsx src/components/drivers/__tests__/driverCnhSideBySideRegression.ts",
     "test:driver-complementary-form": "tsx src/components/drivers/__tests__/driverComplementaryFormRegression.ts",

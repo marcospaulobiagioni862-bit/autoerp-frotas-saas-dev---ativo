@@ -127,10 +127,16 @@ export const DriverFormModal: React.FC<DriverFormModalProps> = ({ isOpen, onClos
  const requiresCompleteProfile = !driverToEdit || isCnhCompletion;
 
  const initializedDriverRef = useRef<string | null>(null);
+ const activeAsyncLoadIdRef = useRef(0);
  const [hasUserChanges, setHasUserChanges] = useState(false);
+
+ useEffect(() => () => {
+  activeAsyncLoadIdRef.current += 1;
+ }, []);
 
  useEffect(() => {
  if (!isOpen) {
+ activeAsyncLoadIdRef.current += 1;
  initializedDriverRef.current = null;
  setHasUserChanges(false);
  return;
@@ -140,6 +146,7 @@ export const DriverFormModal: React.FC<DriverFormModalProps> = ({ isOpen, onClos
  return;
  }
  initializedDriverRef.current = currentKey;
+ const loadId = ++activeAsyncLoadIdRef.current;
  setHasUserChanges(false);
 
  setCreatedDriverId(null); setProfilePhoto(null); setProfilePhotoUploaded(false); setErrorMessage(null); setSuccessMessage(null); setFieldErrors({}); setCepMessage(null); setShowOtherPlatform(false); setOtherPlatform('');
@@ -155,9 +162,11 @@ export const DriverFormModal: React.FC<DriverFormModalProps> = ({ isOpen, onClos
 
  AttachmentClient.list({ entityType: 'Driver', entityId: driverToEdit.id })
   .then((items) => {
+   if (activeAsyncLoadIdRef.current !== loadId) return;
    const photo = items.filter((i) => !i.isArchived && i.documentType === PROFILE_PHOTO_DOCUMENT_TYPE).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
    if (photo) {
     AttachmentClient.content(photo.id).then((blob) => {
+     if (activeAsyncLoadIdRef.current !== loadId) return;
      setExistingPhotoUrl((current) => {
       if (current) URL.revokeObjectURL(current);
       return URL.createObjectURL(blob);
@@ -168,6 +177,7 @@ export const DriverFormModal: React.FC<DriverFormModalProps> = ({ isOpen, onClos
 
  DriverHealthClient.get(driverToEdit.id)
   .then((h) => {
+   if (activeAsyncLoadIdRef.current !== loadId) return;
    if (h) {
     if (h.bloodType) setBloodType(h.bloodType);
     if (h.allergies) setAllergies(h.allergies);
