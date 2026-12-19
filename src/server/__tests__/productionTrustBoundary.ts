@@ -194,6 +194,7 @@ async function main(): Promise<void> {
   // existir com a unificacao: o menu entregue nao tem mais secao de cockpit. O
   // que precisa continuar valendo e a ausencia dele, ja coberta acima.
   assert(!sidebar.includes('h-dvh max-h-dvh'), 'Production sidebar must not size itself to the full viewport below the fixed header');
+  assert(sidebar.includes('h-full max-h-full min-h-0 overflow-hidden'), 'Production sidebar must inherit the available post-header height so its lower menu remains reachable');
   // AUTOERP-48 unificou os itens financeiros na barra lateral num único item 'Financeiro'.
   // As abas 'Movimentações' e 'Fluxo de Caixa' continuam expostas dentro do FinanceHubView.
   assert(sidebar.includes("label: 'Financeiro'"), 'Production navigation must expose Financeiro explicitly');
