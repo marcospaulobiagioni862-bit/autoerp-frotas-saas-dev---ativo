@@ -569,6 +569,12 @@ export function registerContractRoutes(app: Express): void {
           const template = await tx.getContractTemplateRepo().findByIdForCompany(principal.companyId, requestedTemplateId);
           if (!template || template.isArchived) throw new ContractNotFoundError();
           if (!template.isCurrent || !template.isActive) throw new ContractConflictError('Contract template unavailable');
+        } else {
+          const companyTemplates = await tx.getContractTemplateRepo().findAllByCompany(principal.companyId, false);
+          const hasSelectableTemplate = companyTemplates.some((template) => template.isCurrent && template.isActive && !template.isArchived);
+          if (hasSelectableTemplate) {
+            throw new ContractValidationError('Contract template is required');
+          }
         }
 
         const contractNumber = requestedNumber || await generateContractNumber(principal.companyId, raw);
@@ -672,6 +678,13 @@ export function registerContractRoutes(app: Express): void {
         if (vehicleBinding) throw new ContractConflictError('Vehicle already bound to another contract');
         if (driverBinding) throw new ContractConflictError('Driver already bound to another contract');
         const nextTemplateId = body.templateId === undefined ? existing.templateId : optionalText(body.templateId);
+        if (body.templateId !== undefined && !nextTemplateId) {
+          const companyTemplates = await tx.getContractTemplateRepo().findAllByCompany(principal.companyId, false);
+          const hasSelectableTemplate = companyTemplates.some((template) => template.isCurrent && template.isActive && !template.isArchived);
+          if (hasSelectableTemplate || Boolean(existing.templateId)) {
+            throw new ContractValidationError('Contract template is required');
+          }
+        }
         if (nextTemplateId) {
           const template = await tx.getContractTemplateRepo().findByIdForCompany(principal.companyId, nextTemplateId);
           if (!template || template.isArchived) throw new ContractNotFoundError();

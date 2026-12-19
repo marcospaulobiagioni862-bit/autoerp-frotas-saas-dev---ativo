@@ -504,7 +504,7 @@ export class ContractExecutionAuthorityIntegrationRunner {
       response = await request(`/api/contracts/${cancellable.id}/reconcile-initial-receivable`, { method: 'POST', body: '{}' }, adminA);
       assert(response.status === 404, `archived legacy reconciliation expected 404, got ${response.status}`);
 
-      const legacyInput = { ...contractInput, contractNumber: 'CNT-I4C-LEGACY', driverId: 'i4c-drv-a2', vehicleId: 'i4c-veh-a2', templateId: undefined };
+      const legacyInput = { ...contractInput, contractNumber: 'CNT-I4C-LEGACY', driverId: 'i4c-drv-a2', vehicleId: 'i4c-veh-a2' };
       response = await request('/api/contracts', { method: 'POST', body: JSON.stringify(legacyInput) }, adminA);
       assert(response.status === 201, `legacy fixture contract create expected 201, got ${response.status}`);
       const legacy = (await json(response)).item;

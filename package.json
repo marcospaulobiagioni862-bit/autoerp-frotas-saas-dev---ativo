@@ -116,6 +116,7 @@
     "test:contract-cancel-lifecycle": "tsx src/server/__tests__/contractCancelLifecycleRegression.ts",
     "test:contract-execution-authority": "tsx src/server/__tests__/contractExecutionAuthorityIntegration.ts",
     "test:contract-lifecycle-share": "tsx src/server/__tests__/contractLifecycleAndShareRegression.ts",
+    "test:contract-template-server-validation": "tsx src/server/__tests__/contractTemplateServerValidationRegression.ts",
     "test:contract-suspend": "tsx src/server/__tests__/contractSuspendRegression.ts",
     "test:credit-card-payment-reversal": "tsx src/server/__tests__/financeCreditCardPaymentReversalIntegration.ts",
     "test:credit-card-post-close-credit": "tsx src/server/__tests__/financeCreditCardPostCloseCreditIntegration.ts",
