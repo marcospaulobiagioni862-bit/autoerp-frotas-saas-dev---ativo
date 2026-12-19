@@ -103,7 +103,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
  const categories = [
  {
- title: 'INÍCIO',
+ title: '',
  items: [
  { id: 'dashboard' as NavigationTab, label: 'Início', icon: LayoutDashboard, badge: null },
  ],
