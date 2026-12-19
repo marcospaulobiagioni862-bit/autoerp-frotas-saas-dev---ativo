@@ -11,7 +11,40 @@ import {
  AlertCircle,
  ArrowLeft,
 } from 'lucide-react';
-import { AvailableCompanyOption, LoginCredentials, LoginResult } from '../../hooks/useAuth';
+import { AuthLoginError, AvailableCompanyOption, LoginCredentials, LoginResult } from '../../hooks/useAuth';
+
+export function resolveLoginErrorMessage(
+  error: unknown,
+  context: 'login' | 'company-selection' = 'login'
+): string {
+  if (error instanceof AuthLoginError) {
+    if (error.status === 401) {
+      return context === 'company-selection'
+        ? 'Não foi possível validar suas credenciais para esta empresa. Verifique seu e-mail e senha.'
+        : 'E-mail ou senha incorretos. Verifique seus dados e tente novamente.';
+    }
+
+    if (error.status === 429) {
+      if (error.retryAfterSeconds !== null && error.retryAfterSeconds > 0) {
+        const minutes = Math.max(1, Math.ceil(error.retryAfterSeconds / 60));
+        return minutes === 1
+          ? 'Muitas tentativas de login. Tente novamente em cerca de 1 minuto.'
+          : `Muitas tentativas de login. Tente novamente em cerca de ${minutes} minutos.`;
+      }
+      return 'Muitas tentativas de login. Tente novamente em alguns minutos.';
+    }
+
+    if (error.status >= 500) {
+      return 'Não conseguimos falar com o servidor agora. Tente novamente em alguns instantes.';
+    }
+
+    return context === 'company-selection'
+      ? 'Não foi possível conectar à empresa selecionada. Tente novamente.'
+      : 'Não foi possível concluir o login. Verifique seus dados e tente novamente.';
+  }
+
+  return 'Não conseguimos falar com o servidor. Verifique sua conexão e tente novamente.';
+}
 
 interface LoginViewProps {
  onLogin: (credentials: LoginCredentials) => Promise<LoginResult | void>;
@@ -38,8 +71,8 @@ export function LoginView({ onLogin }: LoginViewProps) {
  if (result && 'requiresCompanySelection' in result && result.requiresCompanySelection) {
  setAvailableCompanies(result.availableCompanies);
  }
- } catch {
- setError('Não foi possível entrar. Verifique seu e-mail e senha.');
+ } catch (err) {
+ setError(resolveLoginErrorMessage(err, 'login'));
  } finally {
  setIsSubmitting(false);
  }
@@ -52,8 +85,8 @@ export function LoginView({ onLogin }: LoginViewProps) {
  setIsSubmitting(true);
  try {
  await onLogin({ email, password, companyId: company.id });
- } catch {
- setError('Não foi possível conectar à empresa selecionada. Tente novamente.');
+ } catch (err) {
+ setError(resolveLoginErrorMessage(err, 'company-selection'));
  } finally {
  setIsSubmitting(false);
  }

@@ -1,8 +1,10 @@
 import {
+  AuthLoginError,
   createAuthSessionClient,
   mapTrustedServerPrincipal,
   resolveEmbeddedAuthUser,
 } from '../../hooks/useAuth';
+import { resolveLoginErrorMessage } from '../../components/auth/LoginView';
 import {
   createSessionAwareFetch,
   isAuthenticationExpiredError,
@@ -223,6 +225,99 @@ export class AuthSessionTestRunner {
       const response = await sessionAwareFetch('/api/auth/login', { method: 'POST' });
       if (response.status !== 401 || invalidations !== 0) {
         throw new Error('Login failure was incorrectly treated as an expired authenticated session');
+      }
+    });
+
+    await run('AS11', 'Login client preserves HTTP status and ratelimit-reset in AuthLoginError', async () => {
+      const credentials = { email: 'user@example.com', password: 'Wrong-Password' };
+
+      const client401 = createAuthSessionClient(async () => jsonResponse({ error: 'Unauthorized' }, 401));
+      let err401: unknown;
+      try {
+        await client401.login(credentials);
+      } catch (err) {
+        err401 = err;
+      }
+      if (!(err401 instanceof AuthLoginError) || err401.status !== 401 || err401.retryAfterSeconds !== null) {
+        throw new Error('Expected AuthLoginError(401, null) for 401 response');
+      }
+
+      const client429 = createAuthSessionClient(async () => new Response(
+        JSON.stringify({ error: 'Muitas tentativas' }),
+        {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'RateLimit-Reset': '420',
+          },
+        }
+      ));
+      let err429: unknown;
+      try {
+        await client429.login(credentials);
+      } catch (err) {
+        err429 = err;
+      }
+      if (!(err429 instanceof AuthLoginError) || err429.status !== 429 || err429.retryAfterSeconds !== 420) {
+        throw new Error('Expected AuthLoginError(429, 420) when RateLimit-Reset header is present');
+      }
+
+      const client500 = createAuthSessionClient(async () => jsonResponse({ error: 'DB_CONN_REFUSED' }, 500));
+      let err500: unknown;
+      try {
+        await client500.login(credentials);
+      } catch (err) {
+        err500 = err;
+      }
+      if (!(err500 instanceof AuthLoginError) || err500.status !== 500 || err500.retryAfterSeconds !== null) {
+        throw new Error('Expected AuthLoginError(500, null) for 500 response');
+      }
+    });
+
+    await run('AS12', 'resolveLoginErrorMessage differentiates 401, 429, 500 and network errors without leaking internals', async () => {
+      const msg401 = resolveLoginErrorMessage(new AuthLoginError(401), 'login');
+      const msg429WithReset = resolveLoginErrorMessage(new AuthLoginError(429, 420), 'login');
+      const msg429NoReset = resolveLoginErrorMessage(new AuthLoginError(429, null), 'login');
+      const msg500 = resolveLoginErrorMessage(new AuthLoginError(500), 'login');
+      const msgNet = resolveLoginErrorMessage(new TypeError('Failed to fetch: ECONNREFUSED 127.0.0.1:5432'), 'login');
+
+      if (!msg401.includes('E-mail ou senha incorretos')) {
+        throw new Error(`Unexpected 401 message: ${msg401}`);
+      }
+      if (!msg429WithReset.includes('Muitas tentativas') || !msg429WithReset.includes('7 minutos')) {
+        throw new Error(`Unexpected 429-with-reset message: ${msg429WithReset}`);
+      }
+      if (!msg429NoReset.includes('Muitas tentativas') || !msg429NoReset.includes('alguns minutos')) {
+        throw new Error(`Unexpected 429-no-reset message: ${msg429NoReset}`);
+      }
+      if (!msg500.includes('Não conseguimos falar com o servidor')) {
+        throw new Error(`Unexpected 500 message: ${msg500}`);
+      }
+      if (!msgNet.includes('Não conseguimos falar com o servidor') || msgNet.includes('ECONNREFUSED')) {
+        throw new Error(`Unexpected network message or internal leak: ${msgNet}`);
+      }
+      if (msg401 === msg429NoReset || msg401 === msg500 || msg429NoReset === msg500) {
+        throw new Error('401, 429 and 500 must render distinct user-facing messages');
+      }
+    });
+
+    await run('AS13', 'resolveLoginErrorMessage also differentiates 429, 500 and network errors on company selection', async () => {
+      const msg429 = resolveLoginErrorMessage(new AuthLoginError(429, 60), 'company-selection');
+      const msg500 = resolveLoginErrorMessage(new AuthLoginError(503), 'company-selection');
+      const msgNet = resolveLoginErrorMessage(new Error('Network down'), 'company-selection');
+      const msg403 = resolveLoginErrorMessage(new AuthLoginError(403), 'company-selection');
+
+      if (!msg429.includes('Muitas tentativas') || !msg429.includes('1 minuto')) {
+        throw new Error(`Unexpected company-selection 429 message: ${msg429}`);
+      }
+      if (!msg500.includes('Não conseguimos falar com o servidor')) {
+        throw new Error(`Unexpected company-selection 500 message: ${msg500}`);
+      }
+      if (!msgNet.includes('Não conseguimos falar com o servidor') || msgNet.includes('Network down')) {
+        throw new Error(`Unexpected company-selection network message: ${msgNet}`);
+      }
+      if (!msg403.includes('empresa selecionada')) {
+        throw new Error(`Unexpected company-selection 403 message: ${msg403}`);
       }
     });
 

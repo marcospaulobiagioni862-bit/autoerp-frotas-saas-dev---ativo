@@ -138,6 +138,30 @@ async function parseUserResponse(response: Response): Promise<AuthUser> {
   return user;
 }
 
+export class AuthLoginError extends Error {
+  readonly status: number;
+  readonly retryAfterSeconds: number | null;
+
+  constructor(status: number, retryAfterSeconds: number | null = null) {
+    super('AUTH_LOGIN_FAILED');
+    this.name = 'AuthLoginError';
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+function parseRetryAfterSeconds(headers: Headers): number | null {
+  const raw = headers.get('ratelimit-reset') ?? headers.get('retry-after');
+  if (!raw) {
+    return null;
+  }
+  const parsed = Number(raw.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return null;
+  }
+  return Math.ceil(parsed);
+}
+
 export function createAuthSessionClient(fetchImpl: FetchLike): AuthSessionClient {
   return {
     async restore(): Promise<AuthUser | null> {
@@ -181,7 +205,10 @@ export function createAuthSessionClient(fetchImpl: FetchLike): AuthSessionClient
       });
 
       if (!response.ok) {
-        throw new Error('AUTH_LOGIN_FAILED');
+        const retryAfterSeconds = response.status === 429
+          ? parseRetryAfterSeconds(response.headers)
+          : null;
+        throw new AuthLoginError(response.status, retryAfterSeconds);
       }
 
       const cloned = response.clone();
