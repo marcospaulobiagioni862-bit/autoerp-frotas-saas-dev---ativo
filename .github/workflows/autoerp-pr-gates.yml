@@ -793,9 +793,6 @@ jobs:
       - name: API client contract regression
         run: npm run test:api-clients
 
-      - name: Contract close atomic regression
-        run: npm run test:contract-close-atomic
-
       - name: Lazy module recovery invariants
         shell: bash
         run: |
@@ -1043,6 +1040,7 @@ jobs:
           npx tsx src/server/__tests__/contractSignatureTimeGateRegression.ts
           npm run test:contract-signature-effective
           npm run test:audit-wave-a-activation
+          npm run test:contract-close-atomic
       - name: Finance authority regressions
         if: matrix.suite == 'finance'
         run: |
