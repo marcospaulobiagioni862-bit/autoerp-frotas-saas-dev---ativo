@@ -8,7 +8,8 @@ import {AuditAction} from '../types/enums';
 import {hasDriverHealthPermission} from '../shared/security/driverHealthAuthorization';
 import {
   AttachmentStorageNotFoundError,AttachmentStorageUnavailableError,AttachmentStorageValidationError,
-  MAX_ATTACHMENT_BYTES,type AttachmentByteStorage,
+  AttachmentStorageProviderUnconfiguredError,AttachmentStorageLegacyContentError,
+  MAX_ATTACHMENT_BYTES,MAX_VIDEO_ATTACHMENT_BYTES,type AttachmentByteStorage,
 } from './attachmentStorage';
 import {createAttachmentStorageFromEnvironment} from './r2AttachmentStorage';
 import {registerDriverDocumentIntakeRoutes} from './driverDocumentIntakeRoutes';
@@ -46,10 +47,11 @@ class ApprovedContractMasterAttachmentError extends Error{}
 function principalFrom(req:Request):AuthenticatedPrincipal|undefined{return (req as Request&{principal?:AuthenticatedPrincipal}).principal;}
 function hasAttachmentPermission(principal:AuthenticatedPrincipal,action:AttachmentAction):boolean{
   const role=String(principal.role||'').toUpperCase();if(!principal.userId||!principal.companyId||!CANONICAL_ROLES.has(role))return false;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];if(permissions.includes('*')||permissions.includes(action))return true;
-  if(action==='VIEW_ATTACHMENT')return true;
-  if(action==='DELETE_ATTACHMENT')return role==='ADMIN';
-  return DEFAULT_WRITE_ROLES.has(role);
+  if(role==='ADMIN')return true;
+  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
+  if(permissions.includes('*')||permissions.includes(action))return true;
+  if(action==='VIEW_ATTACHMENT'&&permissions.includes('VIEW_DOCUMENT'))return true;
+  return false;
 }
 function requireAttachmentPrincipal(req:Request,res:Response,action:AttachmentAction):AuthenticatedPrincipal|null{
   const principal=principalFrom(req);if(!principal){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
@@ -142,6 +144,8 @@ function sendAttachmentError(res:Response,error:unknown):void{
   if(error instanceof ApprovedContractMasterAttachmentError){res.status(400).json({error:'O arquivo não corresponde ao arquivo mestre aprovado da MoveFlex.'});return;}
   if(error instanceof AttachmentForbiddenError){res.status(403).json({error:'Forbidden'});return;}
   if(error instanceof AttachmentConflictError){res.status(409).json({error:error.message||'Attachment is linked and cannot be deleted'});return;}
+  if(error instanceof AttachmentStorageProviderUnconfiguredError){res.status(503).json({error:`Este arquivo está armazenado no provedor ${error.provider}, que não está configurado neste ambiente. O registro permanece íntegro no banco de dados.`,code:'STORAGE_PROVIDER_UNCONFIGURED',provider:error.provider});return;}
+  if(error instanceof AttachmentStorageLegacyContentError){res.status(410).json({error:'Este anexo veio do sistema antigo e o arquivo não foi trazido. O registro continua no sistema.',code:'LEGACY_BROWSER_ATTACHMENT'});return;}
   if(error instanceof AttachmentNotFoundError||error instanceof AttachmentStorageNotFoundError){res.status(404).json({error:'Not found'});return;}
   if(error instanceof AttachmentValidationError||error instanceof AttachmentStorageValidationError){res.status(400).json({error:'Invalid attachment request'});return;}
   if(error instanceof AttachmentStorageUnavailableError){res.status(503).json({error:'Attachment storage unavailable'});return;}
@@ -207,6 +211,24 @@ async function assertPermanentDeleteAllowed(tx:any,principal:AuthenticatedPrinci
   }
 }
 
+async function projectStorageAvailability(storage:AttachmentByteStorage,companyId:string,items:FileAttachment[]):Promise<FileAttachment[]>{
+  return await Promise.all(items.map(async item=>{
+    if(item.isArchived||item.contentState!=='AVAILABLE')return item;
+    if(!item.storageKey)return {...item,contentState:'MISSING' as const};
+    if(item.storageProvider==='LEGACY_BROWSER')return item;
+    if(typeof storage.isProviderConfigured==='function'&&!storage.isProviderConfigured(item.storageProvider as any)){
+      return item;
+    }
+    try{
+      const exists=await storage.exists(companyId,item.storageKey,item.storageProvider as any);
+      return exists?item:{...item,contentState:'MISSING' as const};
+    }catch{
+      // A storage outage is not evidence that the object is missing.
+      return item;
+    }
+  }));
+}
+
 export function registerAttachmentRoutes(app:Express,storage:AttachmentByteStorage=createAttachmentStorageFromEnvironment()):void{
   registerDriverDocumentIntakeRoutes(app);
   registerVehicleDocumentIntakeRoutes(app);
@@ -218,10 +240,67 @@ export function registerAttachmentRoutes(app:Express,storage:AttachmentByteStora
   app.get('/api/attachments',async(req,res)=>{
     const principal=requireAttachmentPrincipal(req,res,'VIEW_ATTACHMENT');if(!principal)return;
     const entityType=typeof req.query.entityType==='string'?req.query.entityType.trim():'',entityId=typeof req.query.entityId==='string'?req.query.entityId.trim():'';
-    try{const items=await UnitOfWork.run(principal.companyId,async tx=>{if(entityType||entityId){if(!entityType||!entityId)throw new AttachmentValidationError();await validateEntity(tx,principal,entityType,entityId,false);return await tx.getAttachmentRepo().findByEntity(principal.companyId,entityType,entityId);}const all=await tx.getAttachmentRepo().findAllByCompany(principal.companyId);return all.filter((item:FileAttachment)=>item.entityType!=='DriverDocumentIntake'&&item.entityType!=='VehicleDocumentIntake');});res.json({items});}catch(error){sendAttachmentError(res,error);}
+    const hasLimit = req.query.limit !== undefined;
+    const hasOffset = req.query.offset !== undefined;
+    const rawLimit = hasLimit ? Number(req.query.limit) : NaN;
+    const rawOffset = hasOffset ? Number(req.query.offset) : 0;
+    const isPaged = Number.isInteger(rawLimit) && rawLimit > 0;
+    const limit = isPaged ? Math.min(rawLimit, 100) : 0;
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+
+    try{
+      if(isPaged){
+        const { items, total } = await UnitOfWork.run(principal.companyId,async tx=>{
+          if(entityType||entityId){
+            if(!entityType||!entityId)throw new AttachmentValidationError();
+            await validateEntity(tx,principal,entityType,entityId,false);
+          }
+          const repo = tx.getAttachmentRepo();
+          if (typeof repo.findAllPaged === 'function') {
+            return await repo.findAllPaged(principal.companyId, {
+              limit,
+              offset,
+              entityType: entityType || undefined,
+              entityId: entityId || undefined,
+            });
+          }
+          const fallback = entityType && entityId
+            ? await repo.findByEntity(principal.companyId, entityType, entityId)
+            : (await repo.findAllByCompany(principal.companyId)).filter((item:FileAttachment)=>item.entityType!=='DriverDocumentIntake'&&item.entityType!=='VehicleDocumentIntake');
+          return { items: fallback.slice(offset, offset + limit), total: fallback.length };
+        });
+        const projected = await projectStorageAvailability(storage,principal.companyId,items);
+        return res.json({ items: projected, total, limit, offset });
+      }
+
+      const items=await UnitOfWork.run(principal.companyId,async tx=>{
+        if(entityType||entityId){
+          if(!entityType||!entityId)throw new AttachmentValidationError();
+          await validateEntity(tx,principal,entityType,entityId,false);
+          return await tx.getAttachmentRepo().findByEntity(principal.companyId,entityType,entityId);
+        }
+        const all=await tx.getAttachmentRepo().findAllByCompany(principal.companyId);
+        return all.filter((item:FileAttachment)=>item.entityType!=='DriverDocumentIntake'&&item.entityType!=='VehicleDocumentIntake');
+      });
+      res.json({items:await projectStorageAvailability(storage,principal.companyId,items)});
+    }catch(error){sendAttachmentError(res,error);}
   });
-  app.get('/api/attachments/:id',async(req,res)=>{const principal=requireAttachmentPrincipal(req,res,'VIEW_ATTACHMENT');if(!principal)return;try{const item=await UnitOfWork.run(principal.companyId,async tx=>{const found=await tx.getAttachmentRepo().findByIdForCompany(principal.companyId,req.params.id);if(!found)throw new AttachmentNotFoundError();await validateEntity(tx,principal,found.entityType,found.entityId,false);return found;});res.json({item});}catch(error){sendAttachmentError(res,error);}});
-  app.post('/api/attachments',express.raw({type:()=>true,limit:MAX_ATTACHMENT_BYTES}),async(req:Request,res:Response)=>{
+  app.get('/api/attachments/gallery',async(req,res)=>{
+    const principal=requireAttachmentPrincipal(req,res,'VIEW_ATTACHMENT');if(!principal)return;
+    const entityType=typeof req.query.entityType==='string'?req.query.entityType.trim():'';
+    const entityId=typeof req.query.entityId==='string'?req.query.entityId.trim():'';
+    try{
+      if(entityType!=='Vehicle'&&entityType!=='Driver')throw new AttachmentValidationError('Invalid gallery entity type');
+      if(!entityId)throw new AttachmentValidationError('Missing gallery entity id');
+      const items=await UnitOfWork.run(principal.companyId,async tx=>{
+        await validateEntity(tx,principal,entityType,entityId,false);
+        return await tx.getAttachmentRepo().findEntityGallery(principal.companyId,entityType,entityId);
+      });
+      res.json({items:await projectStorageAvailability(storage,principal.companyId,items)});
+    }catch(error){sendAttachmentError(res,error);}
+  });
+  app.get('/api/attachments/:id',async(req,res)=>{const principal=requireAttachmentPrincipal(req,res,'VIEW_ATTACHMENT');if(!principal)return;try{const item=await UnitOfWork.run(principal.companyId,async tx=>{const found=await tx.getAttachmentRepo().findByIdForCompany(principal.companyId,req.params.id);if(!found)throw new AttachmentNotFoundError();await validateEntity(tx,principal,found.entityType,found.entityId,false);return found;});const [projected]=await projectStorageAvailability(storage,principal.companyId,[item]);res.json({item:projected});}catch(error){sendAttachmentError(res,error);}});
+  app.post('/api/attachments',express.raw({type:()=>true,limit:MAX_VIDEO_ATTACHMENT_BYTES}),async(req:Request,res:Response)=>{
     const principal=requireAttachmentPrincipal(req,res,'CREATE_ATTACHMENT');if(!principal)return;let storageKey:string|undefined;
     try{
       const entityType=header(req,'x-autoerp-entity-type',true)!,entityId=header(req,'x-autoerp-entity-id',true)!,documentType=header(req,'x-autoerp-document-type'),fileName=validateFilename(header(req,'x-autoerp-file-name',true)!);
@@ -235,7 +314,10 @@ export function registerAttachmentRoutes(app:Express,storage:AttachmentByteStora
       const mimeType=String(req.get('content-type')||'').split(';',1)[0].trim().toLowerCase();if(!ALLOWED_MIME_TYPES.has(mimeType))throw new AttachmentValidationError('Invalid mime type');
       if(mimeType===DOCX_MIME&&entityType!=='ContractTemplate')throw new AttachmentValidationError('DOCX is only allowed for contract template source');
       if(entityType==='ContractTemplate'&&mimeType!=='application/pdf'&&mimeType!==DOCX_MIME)throw new AttachmentValidationError('Contract template source must be PDF or DOCX');
-      if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new AttachmentValidationError('Empty file');if(req.body.length>MAX_ATTACHMENT_BYTES){res.status(413).json({error:'Attachment too large'});return;}const detected=detectedMimeType(req.body);if(!detected||detected!==canonicalMimeType(mimeType))throw new AttachmentValidationError('File signature does not match mime type');
+      if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new AttachmentValidationError('Empty file');
+      const maxAllowedBytes=(canonicalMimeType(mimeType)==='video/mp4')?MAX_VIDEO_ATTACHMENT_BYTES:MAX_ATTACHMENT_BYTES;
+      if(req.body.length>maxAllowedBytes){res.status(413).json({error:'O arquivo passa do tamanho máximo permitido.'});return;}
+      const detected=detectedMimeType(req.body);if(!detected||detected!==canonicalMimeType(mimeType))throw new AttachmentValidationError('File signature does not match mime type');
       await UnitOfWork.run(principal.companyId,async tx=>{
         await validateEntity(tx,principal,entityType,entityId,true);
         if(entityType==='ContractTemplate'){
@@ -299,14 +381,23 @@ export function registerAttachmentRoutes(app:Express,storage:AttachmentByteStora
     }catch(error){if(storageKey)await storage.remove(principal.companyId,storageKey).catch(cleanup=>console.error('AUTOERP_ATTACHMENT_COMPENSATION_FAILURE',cleanup));sendAttachmentError(res,error);}
   });
   app.get('/api/attachments/:id/content',async(req,res)=>{const principal=requireAttachmentPrincipal(req,res,'VIEW_ATTACHMENT');if(!principal)return;try{
-    const item=await UnitOfWork.run(principal.companyId,async tx=>{const found=await tx.getAttachmentRepo().findByIdForCompany(principal.companyId,req.params.id);if(!found||found.isArchived)throw new AttachmentNotFoundError();await validateEntity(tx,principal,found.entityType,found.entityId,false);if(found.storageProvider!==storage.provider||found.contentState!=='AVAILABLE'||!found.storageKey)throw new AttachmentNotFoundError();return found;});
-    const bytes=await storage.read(principal.companyId,item.storageKey!),checksum=createHash('sha256').update(bytes).digest('hex');if(bytes.length!==item.fileSize||!item.checksum||checksum!==item.checksum)throw new Error('Attachment integrity mismatch');
+    const item=await UnitOfWork.run(principal.companyId,async tx=>{
+      const found=await tx.getAttachmentRepo().findByIdForCompany(principal.companyId,req.params.id);
+      if(!found||found.isArchived)throw new AttachmentNotFoundError();
+      await validateEntity(tx,principal,found.entityType,found.entityId,false);
+      if(found.storageProvider==='LEGACY_BROWSER'||found.contentState!=='AVAILABLE'||!found.storageKey)throw new AttachmentNotFoundError();
+      return found;
+    });
+    const bytes=await storage.read(principal.companyId,item.storageKey!,item.storageProvider as any);
+    const checksum=createHash('sha256').update(bytes).digest('hex');
+    if(bytes.length!==item.fileSize||!item.checksum||checksum!==item.checksum)throw new Error('Attachment integrity mismatch');
     await UnitOfWork.run(principal.companyId,async tx=>{await tx.getAuditLogRepo().create({id:randomUUID(),companyId:principal.companyId,entityName:'FileAttachment',entityId:item.id,action:AuditAction.UPDATE,userId:principal.userId,userName:principal.name,newState:JSON.stringify({event:'DOWNLOAD',checksum}),timestamp:new Date().toISOString()});});
     const safeName=item.fileName.replace(/[\r\n"]/g,'_');res.setHeader('content-type',item.mimeType);res.setHeader('content-length',String(bytes.length));res.setHeader('content-disposition',`inline; filename="${safeName}"`);res.setHeader('x-content-type-options','nosniff');res.send(bytes);
   }catch(error){sendAttachmentError(res,error);}});
   app.delete('/api/attachments/:id',async(req,res)=>{
     const principal=requireAttachmentPrincipal(req,res,'DELETE_ATTACHMENT');if(!principal)return;
     let deletedItem:FileAttachment|undefined;
+    let hasSharedStorage=false;
     try{
       deletedItem=await UnitOfWork.run(principal.companyId,async tx=>{
         const existing=await tx.getAttachmentRepo().findByIdForCompany(principal.companyId,req.params.id);
@@ -316,15 +407,29 @@ export function registerAttachmentRoutes(app:Express,storage:AttachmentByteStora
         }
         await assertPermanentDeleteAllowed(tx,principal,existing);
         const raw=tx.getRawTransaction?.();if(!raw)throw new AttachmentForbiddenError();
+        const sharedRefs:any=await raw.execute(sql`
+          SELECT 1 FROM file_attachments
+          WHERE company_id=${principal.companyId}
+            AND id<>${existing.id}
+            AND storage_key=${existing.storageKey}
+            AND storage_provider=${existing.storageProvider}
+          LIMIT 1
+        `);
+        hasSharedStorage=Boolean(sharedRefs.rows?.[0]);
         const removed:any=await raw.execute(sql`DELETE FROM file_attachments WHERE company_id=${principal.companyId} AND id=${existing.id} RETURNING id`);
         if(!removed.rows?.[0])throw new AttachmentNotFoundError();
         await tx.getAuditLogRepo().create({id:randomUUID(),companyId:principal.companyId,entityName:'FileAttachment',entityId:existing.id,action:AuditAction.DELETE,previousState:auditState(existing),newState:JSON.stringify({event:'PERMANENT_DELETE'}),userId:principal.userId,userName:principal.name,timestamp:new Date().toISOString()});
         return existing;
       });
-      let storageRemoved=true;
-      if(deletedItem.storageProvider===storage.provider&&deletedItem.contentState==='AVAILABLE'&&deletedItem.storageKey){
-        try{await storage.remove(principal.companyId,deletedItem.storageKey);}
-        catch(storageError){storageRemoved=false;console.error('AUTOERP_ATTACHMENT_DELETE_STORAGE_FAILURE',storageError);}
+      let storageRemoved=false;
+      if(deletedItem.contentState==='AVAILABLE'&&deletedItem.storageKey&&!hasSharedStorage&&(deletedItem.storageProvider==='SERVER_FS'||deletedItem.storageProvider==='R2')){
+        try{
+          await storage.remove(principal.companyId,deletedItem.storageKey,deletedItem.storageProvider as any);
+          storageRemoved=true;
+        }catch(storageError){
+          storageRemoved=false;
+          console.error('AUTOERP_ATTACHMENT_DELETE_STORAGE_FAILURE',storageError);
+        }
       }
       res.json({deleted:true,storageRemoved});
     }catch(error){sendAttachmentError(res,error);}

@@ -1,9 +1,12 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { ContractTemplate } from '../types/entities';
+import { runIdempotentMutation } from './idempotentMutation';
 
 export class ContractTemplateApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'ContractTemplateApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -37,13 +40,14 @@ function validateTemplate(value: unknown): ContractTemplate {
 
 async function apiError(response: Response): Promise<ContractTemplateApiError> {
   let message = `Contract template request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve status and fail closed.
   }
-  return new ContractTemplateApiError(response.status, message);
+  return new ContractTemplateApiError(response.status, message, exibivel);
 }
 
 async function itemRequest(url: string, init?: RequestInit): Promise<ContractTemplate> {
@@ -55,11 +59,15 @@ async function itemRequest(url: string, init?: RequestInit): Promise<ContractTem
 export type ContractTemplateSourceMode = 'MARKDOWN' | 'FILE';
 
 export interface ContractTemplateCreateInput {
-  templateKey: string;
+  templateKey?: string;
   title: string;
   contentMarkdown?: string;
   sourceMode?: ContractTemplateSourceMode;
   isActive?: boolean;
+}
+
+function mutationKey(prefix: string, input: unknown): string {
+  return `${prefix}:${JSON.stringify(input)}`;
 }
 
 export class ContractTemplateClient {
@@ -97,15 +105,23 @@ export class ContractTemplateClient {
   }
 
   static async create(input: ContractTemplateCreateInput): Promise<ContractTemplate> {
-    return itemRequest('/api/contract-templates', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-    });
+    return runIdempotentMutation(mutationKey('contract-template:create', input), (token) =>
+      itemRequest('/api/contract-templates', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-idempotency-key': token },
+        body: JSON.stringify(input),
+      })
+    );
   }
 
   static async createVersion(id: string, input: { title?: string; contentMarkdown?: string; sourceMode?: ContractTemplateSourceMode; isActive?: boolean }): Promise<ContractTemplate> {
-    return itemRequest(`/api/contract-templates/${encodeURIComponent(id)}/versions`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
-    });
+    return runIdempotentMutation(mutationKey(`contract-template:${id}:version`, input), (token) =>
+      itemRequest(`/api/contract-templates/${encodeURIComponent(id)}/versions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-idempotency-key': token },
+        body: JSON.stringify(input),
+      })
+    );
   }
 
   static async promoteFileSource(id: string): Promise<ContractTemplate> {

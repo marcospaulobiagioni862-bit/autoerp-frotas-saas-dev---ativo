@@ -18,7 +18,9 @@ function requireAdmin(req: Request, res: Response): AuthenticatedPrincipal | nul
     res.status(401).json({ error: 'Unauthorized: Authentication required' });
     return null;
   }
-  if (String(item.role || '').toUpperCase() !== 'ADMIN') {
+  const role = String(item.role || '').toUpperCase();
+  const permissions = Array.isArray(item.permissions) ? item.permissions : [];
+  if (role !== 'ADMIN' && !permissions.includes('*') && !permissions.includes('MANAGE_TENANT')) {
     res.status(403).json({ error: 'Forbidden' });
     return null;
   }
@@ -26,7 +28,13 @@ function requireAdmin(req: Request, res: Response): AuthenticatedPrincipal | nul
 }
 
 function actor(item: AuthenticatedPrincipal): TenantProfileActor {
-  return { companyId: item.companyId, userId: item.userId, name: item.name, role: item.role };
+  return {
+    companyId: item.companyId,
+    userId: item.userId,
+    name: item.name,
+    role: item.role,
+    permissions: Array.isArray(item.permissions) ? item.permissions : [],
+  };
 }
 
 function updateBody(value: unknown): Record<string, unknown> {
@@ -34,7 +42,7 @@ function updateBody(value: unknown): Record<string, unknown> {
     throw new TenantProfileValidationError();
   }
   const body = value as Record<string, unknown>;
-  const allowed = new Set(['companyName', 'timezone', 'currency', 'maxVehiclesLimit', 'maxDriversLimit']);
+  const allowed = new Set(['companyName', 'timezone', 'currency', 'maxVehiclesLimit', 'maxDriversLimit', 'logoUrl']);
   if (Object.keys(body).length === 0 || !Object.keys(body).every((key) => allowed.has(key))) {
     throw new TenantProfileValidationError();
   }
@@ -59,6 +67,19 @@ function sendError(res: Response, error: unknown): void {
 }
 
 export function registerTenantProfileRoutes(app: Express): void {
+  app.get('/api/tenant/branding', async (req, res) => {
+    const item = principal(req);
+    if (!item) {
+      res.status(401).json({ error: 'Unauthorized: Authentication required' });
+      return;
+    }
+    try {
+      res.json({ item: await TenantProfileAuthority.getBranding(item.companyId) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
   app.get('/api/admin/tenant-profile', async (req, res) => {
     const item = requireAdmin(req, res);
     if (!item) return;

@@ -1,14 +1,23 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { Part, Supplier, WorkOrder, WorkOrderFinancialComponent, WorkOrderStatus } from '../types/entities';
+import { cachedRead, invalidateCache } from './requestCache';
 
 export class MaintenanceApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'MaintenanceApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
+export type PartStockManualMovementType='ENTRY'|'ADJUSTMENT_IN'|'ADJUSTMENT_OUT'|'RETURN'|'LOSS';
+export interface PartStockMovement {
+  id:string; companyId:string; partId:string; movementType:PartStockManualMovementType|'USE_WORK_ORDER'|'REVERSAL'; quantityDelta:number; balanceAfter:number;
+  workOrderId?:string; vehicleId?:string; reason?:string; reversedMovementId?:string; idempotencyKey:string; userId:string; userName:string; createdAt:string;
+}
+
 type JsonRecord = Record<string, unknown>;
-const WORK_ORDER_STATUSES = new Set<WorkOrderStatus>(['OPEN','IN_PROGRESS','WAITING_PARTS','WAITING_APPROVAL','COMPLETED','CANCELLED']);
+const WORK_ORDER_STATUSES = new Set<WorkOrderStatus>(['OPEN','IN_PROGRESS','WAITING_PARTS','WAITING_APPROVAL','COMPLETED','CANCELLED','ARCHIVED']);
 function asRecord(value: unknown): JsonRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid maintenance API response');
   return value as JsonRecord;
@@ -64,12 +73,18 @@ function validatePart(value: unknown): Part {
   const item = asRecord(value); const status=text(item.status,'status'); if(status!=='ACTIVE'&&status!=='INACTIVE') throw new Error('Invalid part status');
   return { id:text(item.id,'id'), companyId:text(item.companyId,'companyId'), code:text(item.code,'code'), name:text(item.name,'name'), description:optionalString(item.description), manufacturer:optionalString(item.manufacturer), category:text(item.category,'category'), unit:text(item.unit,'unit'), currentCost:finite(item.currentCost,'currentCost'), minimumStock:finite(item.minimumStock,'minimumStock'), currentStock:finite(item.currentStock,'currentStock'), status, createdAt:text(item.createdAt,'createdAt'), updatedAt:text(item.updatedAt,'updatedAt') };
 }
+function validatePartStockMovement(value:unknown):PartStockMovement{
+  const item=asRecord(value),movementType=text(item.movementType,'movementType') as PartStockMovement['movementType'];
+  if(!['ENTRY','USE_WORK_ORDER','ADJUSTMENT_IN','ADJUSTMENT_OUT','RETURN','LOSS','REVERSAL'].includes(movementType))throw new Error('Invalid part stock movement');
+  return{id:text(item.id,'id'),companyId:text(item.companyId,'companyId'),partId:text(item.partId,'partId'),movementType,quantityDelta:finite(item.quantityDelta,'quantityDelta'),balanceAfter:finite(item.balanceAfter,'balanceAfter'),workOrderId:optionalString(item.workOrderId),vehicleId:optionalString(item.vehicleId),reason:optionalString(item.reason),reversedMovementId:optionalString(item.reversedMovementId),idempotencyKey:text(item.idempotencyKey,'idempotencyKey'),userId:text(item.userId,'userId'),userName:text(item.userName,'userName'),createdAt:text(item.createdAt,'createdAt')};
+}
 async function request(path: string, init?: RequestInit): Promise<JsonRecord> {
   const response = await fetch(path, { ...init, credentials:'include' });
   if (!response.ok) {
     let message=`Maintenance request failed (${response.status})`;
-    try { const payload=asRecord(await response.json()); if(typeof payload.error==='string'&&payload.error) message=payload.error; } catch {}
-    throw new MaintenanceApiError(response.status,message);
+    let exibivel = false;
+    try { const payload=asRecord(await response.json()); if (typeof payload.error === 'string'&&payload.error) { message = payload.error; exibivel = payload.exibivel === true; } } catch {}
+    throw new MaintenanceApiError(response.status,message, exibivel);
   }
   return asRecord(await response.json());
 }
@@ -83,23 +98,35 @@ export interface WorkOrderCreateRequest {
   laborItems?:Array<{description:string;hours:number;hourlyRate:number}>; discount?:number;
   financialComponents?:Array<{kind:'PARTS'|'SERVICES'|'LABOR';supplierId?:string;categoryId:string;paymentMethodId:string;paymentCondition:'CASH'|'INSTALLMENTS';installmentsCount:number;firstDueDate:string;discountAmount?:number;hasInvoice:boolean;invoiceNumber?:string}>;
 }
-export interface WorkOrderCompleteRequest { exitKm:number; categoryId?:string; dueDate?:string; installmentsCount?:number; }
+export interface WorkOrderCompleteRequest { exitKm:number; categoryId?:string; dueDate?:string; installmentsCount?:number; preventivePlanIds?:string[]; preventiveExecutionReasons?:Record<string,string>; }
 export type SupplierCreateRequest = Omit<Supplier,'id'|'companyId'|'status'|'createdAt'|'updatedAt'|'bankInfo'>;
 export type PartCreateRequest = Omit<Part,'id'|'companyId'|'status'|'createdAt'|'updatedAt'>;
+export type PartUpdateRequest = Partial<Omit<PartCreateRequest,'currentStock'>> & {status?:'ACTIVE'|'INACTIVE'};
 
 export class MaintenanceClient {
   static async listWorkOrders(filters?:{vehicleId?:string}):Promise<WorkOrder[]> {
-    const query=filters?.vehicleId?`?vehicleId=${encodeURIComponent(filters.vehicleId)}`:''; return list(await request(`/api/maintenance/work-orders${query}`),validateWorkOrder);
+    return cachedRead(`workorders:list:${JSON.stringify(filters ?? {})}`, async () => {
+      const query=filters?.vehicleId?`?vehicleId=${encodeURIComponent(filters.vehicleId)}`:''; return list(await request(`/api/maintenance/work-orders${query}`),validateWorkOrder);
+    });
   }
   static async getWorkOrder(id:string):Promise<WorkOrder>{ return validateWorkOrder((await request(`/api/maintenance/work-orders/${encodeURIComponent(id)}`)).item); }
-  static async createWorkOrder(input:WorkOrderCreateRequest):Promise<WorkOrder>{ return validateWorkOrder((await request('/api/maintenance/work-orders',json('POST',input))).item); }
-  static async startWorkOrder(id:string):Promise<WorkOrder>{ return validateWorkOrder((await request(`/api/maintenance/work-orders/${encodeURIComponent(id)}/start`,json('POST',{}))).item); }
-  static async completeWorkOrder(id:string,input:WorkOrderCompleteRequest):Promise<WorkOrder>{ return validateWorkOrder((await request(`/api/maintenance/work-orders/${encodeURIComponent(id)}/complete`,json('POST',input))).item); }
-  static async cancelWorkOrder(id:string,reason:string):Promise<WorkOrder>{ return validateWorkOrder((await request(`/api/maintenance/work-orders/${encodeURIComponent(id)}/cancel`,json('POST',{reason}))).item); }
+  static async createWorkOrder(input:WorkOrderCreateRequest):Promise<WorkOrder>{
+    invalidateCache('workorders'); return validateWorkOrder((await request('/api/maintenance/work-orders',json('POST',input))).item); }
+  static async startWorkOrder(id:string):Promise<WorkOrder>{
+    invalidateCache('workorders'); return validateWorkOrder((await request(`/api/maintenance/work-orders/${encodeURIComponent(id)}/start`,json('POST',{}))).item); }
+  static async completeWorkOrder(id:string,input:WorkOrderCompleteRequest):Promise<WorkOrder>{
+    invalidateCache('workorders'); return validateWorkOrder((await request(`/api/maintenance/work-orders/${encodeURIComponent(id)}/complete`,json('POST',input))).item); }
+  static async cancelWorkOrder(id:string,reason:string):Promise<WorkOrder>{
+    invalidateCache('workorders'); return validateWorkOrder((await request(`/api/maintenance/work-orders/${encodeURIComponent(id)}/cancel`,json('POST',{reason}))).item); }
+  static async archiveWorkOrder(id:string,reason:string):Promise<WorkOrder>{
+    invalidateCache('workorders'); return validateWorkOrder((await request(`/api/maintenance/work-orders/${encodeURIComponent(id)}/archive`,json('POST',{reason}))).item); }
   static async listSuppliers():Promise<Supplier[]>{ return list(await request('/api/maintenance/suppliers'),validateSupplier); }
   static async createSupplier(input:SupplierCreateRequest):Promise<Supplier>{ return validateSupplier((await request('/api/maintenance/suppliers',json('POST',input))).item); }
   static async updateSupplier(id:string,input:Partial<SupplierCreateRequest>&{status?:'ACTIVE'|'INACTIVE'}):Promise<Supplier>{ return validateSupplier((await request(`/api/maintenance/suppliers/${encodeURIComponent(id)}`,json('PATCH',input))).item); }
   static async listParts():Promise<Part[]>{ return list(await request('/api/maintenance/parts'),validatePart); }
   static async createPart(input:PartCreateRequest):Promise<Part>{ return validatePart((await request('/api/maintenance/parts',json('POST',input))).item); }
-  static async updatePart(id:string,input:Partial<PartCreateRequest>&{status?:'ACTIVE'|'INACTIVE'}):Promise<Part>{ return validatePart((await request(`/api/maintenance/parts/${encodeURIComponent(id)}`,json('PATCH',input))).item); }
+  static async updatePart(id:string,input:PartUpdateRequest):Promise<Part>{ return validatePart((await request(`/api/maintenance/parts/${encodeURIComponent(id)}`,json('PATCH',input))).item); }
+  static async listPartMovements(id:string):Promise<PartStockMovement[]>{return list(await request(`/api/maintenance/parts/${encodeURIComponent(id)}/movements`),validatePartStockMovement);}
+  static async movePartStock(id:string,input:{movementType:PartStockManualMovementType;quantity:number;reason?:string;idempotencyKey:string}):Promise<{part:Part;movement:PartStockMovement}>{const payload=await request(`/api/maintenance/parts/${encodeURIComponent(id)}/movements`,json('POST',input));return{part:validatePart(payload.part),movement:validatePartStockMovement(payload.movement)};}
+  static async reversePartStock(id:string,movementId:string,reason:string):Promise<{part:Part;movement:PartStockMovement}>{const payload=await request(`/api/maintenance/parts/${encodeURIComponent(id)}/movements/${encodeURIComponent(movementId)}/reverse`,json('POST',{reason}));return{part:validatePart(payload.part),movement:validatePartStockMovement(payload.movement)};}
 }

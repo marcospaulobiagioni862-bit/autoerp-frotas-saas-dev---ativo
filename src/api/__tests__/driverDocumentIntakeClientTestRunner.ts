@@ -1,4 +1,5 @@
 import { DriverDocumentIntakeClient } from '../driverDocumentIntakeClient';
+import { ErroDeNegocio, messageForUser } from '../apiErrorPresentation';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -33,6 +34,52 @@ try {
   assert(requestUrl === '/api/driver-document-intakes', 'intake create endpoint changed');
   assert(requestInit?.method === 'POST', 'intake create must use POST');
   assert(String(requestInit?.body).includes('idem-1'), 'idempotency key was not sent');
+
+  // PH-138: `exibivel: true` e o que o middleware do servidor acrescenta quando a
+  // mensagem esta declarada em src/server/mensagemDoUsuario.ts. O cliente exibe
+  // texto do servidor so com essa marca, e nunca por palpite sobre o texto.
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'Informe uma CNH válida.', exibivel: true }), {
+    status: 422,
+    headers: { 'content-type': 'application/json' },
+  })) as typeof fetch;
+  let businessMessage = '';
+  try {
+    await DriverDocumentIntakeClient.create('idem-business-error');
+  } catch (error) {
+    businessMessage = messageForUser(error, 'Falha ao salvar o documento.');
+  }
+  assert(businessMessage === 'Informe uma CNH válida.', 'server business error was not marked for display');
+
+  // O mesmo texto SEM a declaracao do servidor nao pode aparecer: e isto que
+  // separa o desenho novo do classificador por regex, que mostrava qualquer
+  // coisa que parecesse portugues.
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'Informe uma CNH válida.' }), {
+    status: 422,
+    headers: { 'content-type': 'application/json' },
+  })) as typeof fetch;
+  let undeclaredMessage = '';
+  try {
+    await DriverDocumentIntakeClient.create('idem-undeclared');
+  } catch (error) {
+    undeclaredMessage = messageForUser(error, 'Falha ao salvar o documento.');
+  }
+  assert(undeclaredMessage === 'Falha ao salvar o documento.', 'undeclared server message must not reach the user');
+
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'Invalid approved CNH draft payload' }), {
+    status: 422,
+    headers: { 'content-type': 'application/json' },
+  })) as typeof fetch;
+  let technicalMessage = '';
+  try {
+    await DriverDocumentIntakeClient.create('idem-technical-error');
+  } catch (error) {
+    technicalMessage = messageForUser(error, 'Falha ao salvar o documento.');
+  }
+  assert(technicalMessage === 'Falha ao salvar o documento.', 'technical server error escaped to the user');
+  // Validacao escrita por nos no navegador passa a ser marcada na classe, nao
+  // deduzida do texto: Error solto nunca mais chega a tela.
+  assert(messageForUser(new ErroDeNegocio('Informe um valor válido.'), 'Falha na operação.') === 'Informe um valor válido.', 'local Portuguese validation feedback was hidden');
+  assert(messageForUser(new Error('Informe um valor válido.'), 'Falha na operação.') === 'Falha na operação.', 'unmarked Error must not reach the user');
 
   globalThis.fetch = (async () => new Response(JSON.stringify({ item: { ...base, status: 'INVALID' } }), {
     status: 200,

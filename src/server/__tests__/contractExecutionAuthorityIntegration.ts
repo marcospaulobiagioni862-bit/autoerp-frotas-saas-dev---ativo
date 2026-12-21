@@ -1,6 +1,8 @@
 import express, { type NextFunction, type Request, type Response as ExpressResponse } from 'express';
 import { createServer } from 'node:http';
-import { rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { db } from '../../db';
 import { UnitOfWork } from '../../db/uow';
@@ -8,7 +10,9 @@ import { registerAttachmentRoutes } from '../attachmentRoutes';
 import { registerContractRoutes } from '../contractRoutes';
 import { registerContractTemplateRoutes } from '../contractTemplateRoutes';
 import { registerContractExecutionRoutes } from '../contractExecutionRoutes';
+import { registerContractSimpleSignRoutes } from '../contractSimpleSignRoutes';
 import type { AuthenticatedPrincipal } from '../auth';
+import { getDefaultPermissionsForRole } from '../rolePresets';
 import { RecurringFrequency, VehicleStatus } from '../../types/enums';
 
 const companyA = 'security-2i4c-company-a';
@@ -91,6 +95,9 @@ function syntheticContractDocx(): Buffer {
 
 export class ContractExecutionAuthorityIntegrationRunner {
   static async runAllTests(): Promise<void> {
+    const previousAttachmentStorageDir = process.env.ATTACHMENT_STORAGE_DIR;
+    const testAttachmentStorageDir = await mkdtemp(join(tmpdir(), 'autoerp-contract-execution-'));
+    process.env.ATTACHMENT_STORAGE_DIR = testAttachmentStorageDir;
     await db.execute(sql`
       INSERT INTO companies (id, document, name, status, created_at, updated_at) VALUES
         (${companyA}, 'I4C-A', 'I4C Company A', 'ACTIVE', NOW(), NOW()),
@@ -120,6 +127,38 @@ export class ContractExecutionAuthorityIntegrationRunner {
         ('i4c-drv-b1', ${companyB}, 'Driver I4C B1', '39053344705', 'I4C-CNH-B1', true, '2035-01-01', 'ACTIVE', ARRAY['99'], false, NOW(), NOW())
       ON CONFLICT (id) DO NOTHING
     `);
+    await db.execute(sql`
+      INSERT INTO file_attachments (
+        id, company_id, entity_type, entity_name, entity_id, document_type, file_name, mime_type, url,
+        size, file_size, storage_provider, storage_key, checksum, created_by, is_archived, content_state, created_at
+      ) VALUES
+        ('i4c-att-a1', ${companyA}, 'Vehicle', 'Vehicle', 'i4c-veh-a1', 'CRLV', 'i4c-a1.pdf', 'application/pdf', 'attachment://i4c-a1', 10, 10, 'SERVER_FS', 'i4c/a1', repeat('a',64), ${adminAId}, false, 'AVAILABLE', NOW()),
+        ('i4c-att-a2', ${companyA}, 'Vehicle', 'Vehicle', 'i4c-veh-a2', 'CRLV', 'i4c-a2.pdf', 'application/pdf', 'attachment://i4c-a2', 10, 10, 'SERVER_FS', 'i4c/a2', repeat('b',64), ${adminAId}, false, 'AVAILABLE', NOW())
+      ON CONFLICT (id) DO NOTHING
+    `);
+    await db.execute(sql`
+      INSERT INTO documents (
+        id, company_id, subject_type, subject_id, document_type, reference_year, expiration_date, attachment_id,
+        version_number, is_current, is_archived, cost, created_by, created_at, updated_at
+      ) VALUES
+        ('i4c-doc-a1-ipva', ${companyA}, 'VEHICLE', 'i4c-veh-a1', 'IPVA', 2026, '2035-01-01', 'i4c-att-a1', 1, true, false, 0, ${adminAId}, NOW(), NOW()),
+        ('i4c-doc-a1-crlv', ${companyA}, 'VEHICLE', 'i4c-veh-a1', 'CRLV', 2026, '2035-01-01', 'i4c-att-a1', 1, true, false, 0, ${adminAId}, NOW(), NOW()),
+        ('i4c-doc-a1-lic', ${companyA}, 'VEHICLE', 'i4c-veh-a1', 'LICENCIAMENTO', 2026, '2035-01-01', 'i4c-att-a1', 1, true, false, 0, ${adminAId}, NOW(), NOW()),
+        ('i4c-doc-a2-ipva', ${companyA}, 'VEHICLE', 'i4c-veh-a2', 'IPVA', 2026, '2035-01-01', 'i4c-att-a2', 1, true, false, 0, ${adminAId}, NOW(), NOW()),
+        ('i4c-doc-a2-crlv', ${companyA}, 'VEHICLE', 'i4c-veh-a2', 'CRLV', 2026, '2035-01-01', 'i4c-att-a2', 1, true, false, 0, ${adminAId}, NOW(), NOW()),
+        ('i4c-doc-a2-lic', ${companyA}, 'VEHICLE', 'i4c-veh-a2', 'LICENCIAMENTO', 2026, '2035-01-01', 'i4c-att-a2', 1, true, false, 0, ${adminAId}, NOW(), NOW())
+      ON CONFLICT (id) DO UPDATE SET is_current=true, is_archived=false, expiration_date='2035-01-01', updated_at=NOW()
+    `);
+    await db.execute(sql`
+      INSERT INTO insurances (
+        id, company_id, vehicle_id, insurance_company, policy_number, coverage_details,
+        deductible_amount, total_premium_amount, installments_count, start_date, end_date, status,
+        account_payable_ids, created_by, created_at, updated_at
+      ) VALUES
+        ('i4c-ins-a1', ${companyA}, 'i4c-veh-a1', 'Seguradora I4C', 'I4C-A1', 'Cobertura teste', 0, 0, 1, '2026-01-01', '2035-01-01', 'ACTIVE', '[]'::jsonb, ${adminAId}, NOW(), NOW()),
+        ('i4c-ins-a2', ${companyA}, 'i4c-veh-a2', 'Seguradora I4C', 'I4C-A2', 'Cobertura teste', 0, 0, 1, '2026-01-01', '2035-01-01', 'ACTIVE', '[]'::jsonb, ${adminAId}, NOW(), NOW())
+      ON CONFLICT (id) DO UPDATE SET status='ACTIVE', start_date='2026-01-01', end_date='2035-01-01', updated_at=NOW()
+    `);
 
     const app = express();
     app.use(express.json());
@@ -129,13 +168,14 @@ export class ContractExecutionAuthorityIntegrationRunner {
       const userId = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'] : '';
       if (companyId && role && userId) {
         (req as Request & { principal?: AuthenticatedPrincipal }).principal = {
-          companyId, userId, name: `${role} I4C Integration`, role, permissions: [],
+          companyId, userId, name: `${role} I4C Integration`, role, permissions: getDefaultPermissionsForRole(role),
         };
       }
       next();
     });
     registerContractTemplateRoutes(app);
     registerContractExecutionRoutes(app);
+    registerContractSimpleSignRoutes(app);
     registerAttachmentRoutes(app);
     registerContractRoutes(app);
 
@@ -270,6 +310,12 @@ export class ContractExecutionAuthorityIntegrationRunner {
       const generated = await json(response);
       assert(generated.artifact.artifactType === 'GENERATED_PDF' && /^[0-9a-f]{64}$/.test(generated.artifact.snapshotHash), 'generated artifact invalid');
       assert(generated.attachment.mimeType === 'application/pdf' && generated.attachment.storageProvider === 'SERVER_FS', 'generated attachment invalid');
+      assert(Array.isArray(generated.receivables) && generated.receivables.length === 0, 'PDF generation must not create a receivable before signature');
+      row = await scalar(sql`
+        SELECT count(*)::int AS count, min(status) AS status, min(original_amount)::numeric AS amount
+        FROM account_receivables WHERE contract_id=${contract.id}
+      `);
+      assert(Number(row?.count) === 0, 'document generation created a receivable');
 
       response = await request(`/api/attachments/${generated.attachment.id}/content`, {}, adminA);
       assert(response.status === 200, `generated PDF content expected 200, got ${response.status}`);
@@ -284,44 +330,18 @@ export class ContractExecutionAuthorityIntegrationRunner {
       response = await request(`/api/contracts/${contract.id}/generate-docx`, {
         method: 'POST', body: JSON.stringify({ templateId: docxTemplate.id }),
       }, adminA);
-      assert(response.status === 201, `generate DOCX expected 201, got ${response.status}`);
-      const generatedDocx = await json(response);
-      assert(
-        generatedDocx.artifact.artifactType === 'GENERATED_DOCX' &&
-        /^[0-9a-f]{64}$/.test(generatedDocx.artifact.snapshotHash),
-        'generated DOCX artifact invalid'
-      );
-      assert(
-        generatedDocx.attachment.mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' &&
-        generatedDocx.attachment.storageProvider === 'SERVER_FS',
-        'generated DOCX attachment invalid'
-      );
-
-      response = await request(`/api/contracts/${contract.id}/generate-docx`, {
-        method: 'POST', body: JSON.stringify({ templateId: docxTemplate.id }),
-      }, adminA);
-      assert(response.status === 200, `DOCX replay expected 200, got ${response.status}`);
-      const replayedDocx = await json(response);
-      assert(
-        replayedDocx.artifact.id === generatedDocx.artifact.id &&
-        replayedDocx.attachment.id === generatedDocx.attachment.id,
-        'DOCX replay created a different authority chain'
-      );
+      assert(response.status === 409, `mismatched browser DOCX template expected 409, got ${response.status}`);
       row = await scalar(sql`
         SELECT count(*)::int AS count FROM contract_artifacts
         WHERE contract_id=${contract.id} AND artifact_type='GENERATED_DOCX'
       `);
-      assert(Number(row?.count) === 1, 'DOCX replay created an extra artifact');
-
-      response = await request(`/api/attachments/${generatedDocx.attachment.id}/content`, {}, adminA);
-      assert(response.status === 200, `generated DOCX content expected 200, got ${response.status}`);
-      const generatedDocxBytes = new Uint8Array(await response.arrayBuffer());
-      assert(new TextDecoder('ascii').decode(generatedDocxBytes.slice(0, 2)) === 'PK', 'generated content is not a DOCX ZIP');
-
-      const supersededPdf = await scalar(sql`
+      assert(Number(row?.count) === 0, 'mismatched browser templateId created a DOCX artifact');
+      row = await scalar(sql`SELECT count(*)::int AS count, min(id) AS id FROM account_receivables WHERE contract_id=${contract.id} AND status<>'CANCELLED'`);
+      assert(Number(row?.count) === 0, 'rejected DOCX generation created a rental receivable');
+      const currentPdf = await scalar(sql`
         SELECT is_current, is_archived FROM contract_artifacts WHERE id=${generated.artifact.id}
       `);
-      assert(supersededPdf?.is_current === false && supersededPdf?.is_archived === true, 'DOCX generation did not archive prior PDF');
+      assert(currentPdf?.is_current === true && currentPdf?.is_archived === false, 'rejected DOCX generation mutated prior PDF');
 
       response = await request(`/api/contracts/${contract.id}`, {
         method: 'PATCH', body: JSON.stringify({ rentalAmount: 999 }),
@@ -351,7 +371,7 @@ export class ContractExecutionAuthorityIntegrationRunner {
       const reviewedArtifact = (await json(response)).artifact;
       assert(
         reviewedArtifact.artifactType === 'REVIEWED_FINAL_PDF' &&
-        reviewedArtifact.sourceArtifactId === generatedDocx.artifact.id &&
+        reviewedArtifact.sourceArtifactId === generated.artifact.id &&
         reviewedArtifact.attachmentId === reviewedAttachment.id,
         'reviewed final artifact link mismatch',
       );
@@ -404,11 +424,87 @@ export class ContractExecutionAuthorityIntegrationRunner {
       response = await request(`/api/contracts/${contract.id}/activate`, { method: 'POST', body: '{}' }, adminA);
       assert(response.status === 200, `activation with signed evidence expected 200, got ${response.status}`);
       const activated = await json(response);
-      assert(activated.item.status === 'ACTIVE' && activated.receivables.length === 1, 'signed activation result mismatch');
+      assert(activated.item.status === 'ACTIVE' && activated.receivables.length === 2, 'signed activation result mismatch');
+      const activatedRent = activated.receivables.find((item: any) => item.originType === 'CONTRACT_RENT');
+      const activatedDeposit = activated.receivables.find((item: any) => item.originType === 'SECURITY_DEPOSIT');
+      assert(activatedRent?.competenceDate === new Date().toISOString().slice(0,10), 'activation must bill from signature');
+      assert(Number(activatedDeposit?.originalAmount) === 1000, 'activation must create the agreed security-deposit receivable');
+      row = await scalar(sql`
+        SELECT
+          count(*)::int AS count,
+          count(*) FILTER (WHERE origin_type='CONTRACT_RENT')::int AS rent_count,
+          count(*) FILTER (WHERE origin_type='SECURITY_DEPOSIT')::int AS deposit_count,
+          max(original_amount) FILTER (WHERE origin_type='SECURITY_DEPOSIT')::numeric AS deposit_amount
+        FROM account_receivables
+        WHERE contract_id=${contract.id} AND status<>'CANCELLED'
+      `);
+      assert(
+        Number(row?.count) === 2 && Number(row?.rent_count) === 1 && Number(row?.deposit_count) === 1 && Number(row?.deposit_amount) === 1000,
+        'activation must preserve one rental receivable and create one security-deposit receivable',
+      );
       row = await scalar(sql`SELECT status, current_contract_id FROM vehicles WHERE id='i4c-veh-a1'`);
       assert(row?.status === VehicleStatus.RENTED && row?.current_contract_id === contract.id, 'signed activation vehicle binding mismatch');
 
-      const legacyInput = { ...contractInput, contractNumber: 'CNT-I4C-LEGACY', driverId: 'i4c-drv-a2', vehicleId: 'i4c-veh-a2', templateId: undefined };
+      const cancelInput = { ...contractInput, contractNumber: 'CNT-I4C-CANCEL', driverId: 'i4c-drv-a2', vehicleId: 'i4c-veh-a2' };
+      response = await request('/api/contracts', { method: 'POST', body: JSON.stringify(cancelInput) }, adminA);
+      assert(response.status === 201, `cancel fixture contract create expected 201, got ${response.status}`);
+      const cancellable = (await json(response)).item;
+      response = await request(`/api/contracts/${cancellable.id}/generate-pdf`, {
+        method: 'POST', body: JSON.stringify({ templateId: template.id }),
+      }, adminA);
+      assert(response.status === 201, `cancel fixture PDF generation expected 201, got ${response.status}`);
+      row = await scalar(sql`SELECT count(*)::int AS count, min(status) AS status FROM account_receivables WHERE contract_id=${cancellable.id}`);
+      assert(Number(row?.count) === 0, 'unsigned document created a pending receivable');
+
+      // Simulate a contract whose official document predates the document-generation receivable rule.
+      await db.execute(sql`DELETE FROM account_receivables WHERE contract_id=${cancellable.id}`);
+      row = await scalar(sql`SELECT count(*)::int AS count FROM account_receivables WHERE contract_id=${cancellable.id}`);
+      assert(Number(row?.count) === 0, 'legacy reconciliation fixture must start without receivable');
+
+      response = await request(`/api/contracts/${cancellable.id}/reconcile-initial-receivable`, { method: 'POST', body: '{}' }, readonlyA);
+      assert(response.status === 403, `readonly legacy reconciliation expected 403, got ${response.status}`);
+
+      response = await request(`/api/contracts/${cancellable.id}/reconcile-initial-receivable`, { method: 'POST', body: '{}' }, adminB);
+      assert(response.status === 404, `cross-tenant legacy reconciliation expected 404, got ${response.status}`);
+
+      response = await request(`/api/contracts/${cancellable.id}/reconcile-initial-receivable`, {
+        method: 'POST', body: JSON.stringify({ force: true }),
+      }, adminA);
+      assert(response.status === 400, `legacy reconciliation authority-field injection expected 400, got ${response.status}`);
+
+      response = await request(`/api/contracts/${cancellable.id}/reconcile-initial-receivable`, { method: 'POST', body: '{}' }, adminA);
+      assert(response.status === 409, `unsigned reconciliation expected 409, got ${response.status}`);
+      response = await request(`/api/contracts/${cancellable.id}/sign-status`, { method: 'POST', body: JSON.stringify({signed:true}) }, adminA);
+      assert(response.status === 201, `manual signature expected 201, got ${response.status}`);
+      response = await request(`/api/contracts/${cancellable.id}/reconcile-initial-receivable`, { method: 'POST', body: '{}' }, adminA);
+      assert(response.status === 201, `legacy reconciliation expected 201, got ${response.status}`);
+      const reconciledReceivable = (await json(response)).receivable;
+      assert(reconciledReceivable?.contractId === cancellable.id, 'legacy reconciliation receivable contract link mismatch');
+      row = await scalar(sql`
+        SELECT count(*)::int AS count, min(status) AS status, min(origin_type) AS origin_type
+        FROM account_receivables WHERE contract_id=${cancellable.id}
+      `);
+      assert(Number(row?.count) === 1 && row?.status === 'PENDING' && row?.origin_type === 'CONTRACT_RENT', 'legacy reconciliation must create exactly one pending CONTRACT_RENT receivable');
+
+      response = await request(`/api/contracts/${cancellable.id}/reconcile-initial-receivable`, { method: 'POST', body: '{}' }, adminA);
+      assert(response.status === 200, `legacy reconciliation replay expected 200, got ${response.status}`);
+      const replayedReceivable = (await json(response)).receivable;
+      assert(replayedReceivable?.id === reconciledReceivable.id, 'legacy reconciliation replay must reuse the same receivable');
+      row = await scalar(sql`SELECT count(*)::int AS count FROM account_receivables WHERE contract_id=${cancellable.id}`);
+      assert(Number(row?.count) === 1, 'legacy reconciliation replay duplicated receivable');
+
+      response = await request(`/api/contracts/${cancellable.id}/cancel`, {
+        method: 'POST', body: JSON.stringify({ reason: 'Motorista desistiu antes da ativação' }),
+      }, adminA);
+      assert(response.status === 200, `cancel generated contract expected 200, got ${response.status}`);
+      row = await scalar(sql`SELECT count(*)::int AS count, min(status) AS status, min(cancel_reason) AS reason FROM account_receivables WHERE contract_id=${cancellable.id}`);
+      assert(Number(row?.count) === 1 && row?.status === 'CANCELLED' && String(row?.reason || '').includes('Contrato cancelado'), 'contract cancellation did not cancel unpaid reconciled receivable');
+
+      await db.execute(sql`UPDATE contracts SET status='ARCHIVED', is_archived=true, updated_at=NOW() WHERE id=${cancellable.id}`);
+      response = await request(`/api/contracts/${cancellable.id}/reconcile-initial-receivable`, { method: 'POST', body: '{}' }, adminA);
+      assert(response.status === 404, `archived legacy reconciliation expected 404, got ${response.status}`);
+
+      const legacyInput = { ...contractInput, contractNumber: 'CNT-I4C-LEGACY', driverId: 'i4c-drv-a2', vehicleId: 'i4c-veh-a2' };
       response = await request('/api/contracts', { method: 'POST', body: JSON.stringify(legacyInput) }, adminA);
       assert(response.status === 201, `legacy fixture contract create expected 201, got ${response.status}`);
       const legacy = (await json(response)).item;
@@ -417,12 +513,14 @@ export class ContractExecutionAuthorityIntegrationRunner {
         assert(saved?.signatureRequired === false, 'legacy signatureRequired fixture failed');
       });
       response = await request(`/api/contracts/${legacy.id}/activate`, { method: 'POST', body: '{}' }, adminA);
-      assert(response.status === 200, `legacy signatureRequired=false activation expected 200, got ${response.status}`);
+      assert(response.status === 409, `unsigned legacy signatureRequired=false activation expected 409, got ${response.status}`);
 
       console.log('SECURITY-2I4C_CONTRACT_EXECUTION_INTEGRATION_PASS');
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-      if (process.env.ATTACHMENT_STORAGE_DIR) await rm(process.env.ATTACHMENT_STORAGE_DIR, { recursive: true, force: true });
+      await rm(testAttachmentStorageDir, { recursive: true, force: true });
+      if (previousAttachmentStorageDir === undefined) delete process.env.ATTACHMENT_STORAGE_DIR;
+      else process.env.ATTACHMENT_STORAGE_DIR = previousAttachmentStorageDir;
     }
   }
 }

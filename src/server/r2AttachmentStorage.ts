@@ -5,7 +5,9 @@ import {
   AttachmentStorageUnavailableError,
   AttachmentStorageValidationError,
   MAX_ATTACHMENT_BYTES,
+  MAX_VIDEO_ATTACHMENT_BYTES,
   ServerAttachmentStorage,
+  MultiProviderAttachmentStorage,
   type AttachmentByteStorage,
   type AttachmentStorageConfiguration,
   type StoredAttachmentBytes,
@@ -147,7 +149,7 @@ export class R2AttachmentStorage implements AttachmentByteStorage {
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
       throw new AttachmentStorageValidationError('Attachment content is empty');
     }
-    if (bytes.length > MAX_ATTACHMENT_BYTES) {
+    if (bytes.length > MAX_VIDEO_ATTACHMENT_BYTES) {
       throw new AttachmentStorageValidationError('Attachment exceeds maximum size');
     }
     const company = safeSegment(companyId, 'companyId');
@@ -174,11 +176,11 @@ export class R2AttachmentStorage implements AttachmentByteStorage {
     if (response.status === 404) throw new AttachmentStorageNotFoundError('Attachment content not found');
     if (!response.ok) throw responseFailure('read', response);
     const declaredLength = Number(response.headers.get('content-length') || '0');
-    if (declaredLength > MAX_ATTACHMENT_BYTES) {
+    if (declaredLength > MAX_VIDEO_ATTACHMENT_BYTES) {
       throw new AttachmentStorageValidationError('Stored attachment exceeds maximum size');
     }
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > MAX_ATTACHMENT_BYTES) {
+    if (bytes.length > MAX_VIDEO_ATTACHMENT_BYTES) {
       throw new AttachmentStorageValidationError('Stored attachment exceeds maximum size');
     }
     return bytes;
@@ -210,7 +212,16 @@ export function createAttachmentStorageFromEnvironment(
   environment: R2Environment = process.env,
 ): AttachmentByteStorage {
   const provider = value(environment, 'ATTACHMENT_STORAGE_PROVIDER').toUpperCase();
-  if (!provider || provider === 'SERVER_FS') return new ServerAttachmentStorage();
-  if (provider === 'R2') return new R2AttachmentStorage(environment);
-  throw new AttachmentStorageUnavailableError('Unsupported attachment storage provider');
+  if (provider && provider !== 'SERVER_FS' && provider !== 'R2') {
+    throw new AttachmentStorageUnavailableError('Unsupported attachment storage provider');
+  }
+
+  const serverDriver = new ServerAttachmentStorage();
+  const r2Driver = new R2AttachmentStorage(environment);
+  const primaryDriver = provider === 'R2' ? r2Driver : serverDriver;
+
+  const composite = new MultiProviderAttachmentStorage(primaryDriver);
+  composite.registerDriver(serverDriver);
+  composite.registerDriver(r2Driver);
+  return composite;
 }

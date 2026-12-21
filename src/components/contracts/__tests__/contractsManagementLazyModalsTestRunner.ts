@@ -61,12 +61,15 @@ assert.doesNotMatch(
   'contract modal fallback must not expose raw errors',
 );
 
-assert.match(source, /openContractDetails\(item\.id, 'PDF_SIGNATURE'\)[\s\S]*PDF \/ Assinatura/, 'PDF / Assinatura action must target the document execution section');
-assert.match(source, /openContractDetails\(item\.id, 'FINANCIAL'\)[\s\S]*Faturar \/ Categoria/, 'billing action must target the financial tab');
+assert.match(source, /openContractDetails\(item\.id, 'PDF_SIGNATURE'\)[\s\S]*Documento \/ Assinatura/, 'document evidence action must target the execution section');
+assert.doesNotMatch(source, /Ativar \/ Categoria|Faturar \/ Categoria/, 'V2 list must not expose legacy activation or billing actions');
 assert.match(source, /initialFocus=\{detailsFocus\}/, 'details modal must receive the requested action focus');
-assert.match(detailsModal, /initialFocus === 'FINANCIAL' \? 'FINANCIAL' : 'OVERVIEW'/, 'details modal must open billing actions in the financial tab');
 assert.match(detailsModal, /focusOnOpen=\{initialFocus === 'PDF_SIGNATURE'\}/, 'details modal must focus the execution panel for PDF/signature');
 assert.match(executionPanel, /data-contract-section="pdf-signature"/, 'execution panel must expose a stable PDF/signature anchor');
+assert.match(executionPanel, /AttachmentClient\.list\(\{ entityType: 'Contract', entityId: contract\.id \}\)/, 'signature panel must recover previously uploaded signed PDFs after reopening');
+assert.match(executionPanel, /PDF ASSINADO ENVIADO • CONFIRMAR/, 'signature panel must distinguish uploaded PDF from registered signature evidence');
+assert.match(executionPanel, /Falta informar o assinante e registrar a evidência/, 'signature panel must explain the pending confirmation step');
+assert.match(source, /Assinado • aguardando ativação/, 'contracts list must distinguish signed evidence from pending activation');
 assert.match(executionPanel, /scrollIntoView\(\{ behavior: 'smooth', block: 'start' \}\)/, 'PDF/signature action must visibly navigate to its section');
 for (const placeholder of [
   'driver.rg','driver.birthDate','driver.phone','driver.whatsapp','driver.email','driver.cnhCategory',
@@ -88,20 +91,25 @@ assert.match(executionRoutes, /'driver\.pixKey': snapshot\.driver\.pixKey/, 'PIX
 
 assert.match(executionRoutes, /brandModel: \[vehicle\.brand, vehicle\.model, vehicle\.version\]/, 'contract snapshot must derive full vehicle display name');
 assert.match(executionRoutes, /yearDisplay: `\$\{vehicle\.yearFabrication\}\/\$\{vehicle\.yearModel\}`/, 'contract snapshot must derive fabrication/model year');
-assert.match(contractForm, /getMoveFlexApprovedContractMaster\(item\.templateKey\)\?\.templateKey === 'locacao-padrao'/, 'new contract must preselect Contract 01 even when the persisted key uses the legacy alias');
-assert.match(contractForm, /contractNumber: '', vehicleId: '', driverId: '',[\s\S]*startDate: '', endDate: '', rentalAmount: '',[\s\S]*billingPeriodicity: '',[\s\S]*securityDepositAmount: '', franchiseKm: '', excessKmRate: '',[\s\S]*templateId: defaultTemplate\?\.id \|\| ''/, 'new contract must keep operational and financial values blank while preselecting only the template');
-assert.match(executionPanel, /getMoveFlexApprovedContractMaster\(item\.templateKey\)\?\.templateKey === 'locacao-padrao'/, 'contract execution must prefer Contract 01 even when the persisted key uses the legacy alias');
-assert.match(contractForm, /ContractTemplateClient\.ensureMoveFlexDefault\(\)/, 'new contract must ensure both persisted MoveFlex official models before listing templates');
-assert.match(contractForm, /Modelo de contrato \*/, 'new contract must expose an explicit model selector');
+assert.match(contractForm, /const SAVED_CONTRACT_KEY = \/\^modelo-contrato-/, 'sequential template labels must remain compatible');
+assert.match(contractForm, /savedTemplates = templateList[\s\S]*contractTemplateGenerationMode\(item\) !== null/, 'new contract must use validated operational sources rather than a key family');
+assert.match(contractForm, /templateId: '', notes: ''/, 'new contract keeps template empty by default');
+assert.match(executionPanel, /if \(!contract\.templateId\)/, 'contract execution must require the model already persisted on the contract');
+assert.match(executionPanel, /!contract\.templateId \? ContractTemplateClient\.list\(\) : Promise\.resolve\(\[\]\)/, 'contract execution must only load template list for recovery when contract lacks a template');
+assert.doesNotMatch(contractForm, /ContractTemplateClient\.ensureMoveFlexDefault\(\)/, 'new contract must not mix legacy master bootstrap into the saved-contract selector');
+assert.match(contractForm, /ContractTemplateClient\.list\(\)/, 'new contract must load operational templates before filtering to saved contracts');
+assert.match(contractForm, /Modelo de contrato \(opcional\)/, 'new contract template must be optional');
+assert.match(contractForm, /Existem informações não salvas\. Deseja sair sem salvar\?/, 'new/edit contract must warn before closing when fields changed');
+assert.match(contractForm, /onClose=\{requestClose\}/, 'contract modal X must use guarded close handler');
+assert.match(contractForm, /onClick=\{requestClose\}>Cancelar/, 'contract cancel action must use guarded close handler');
 assert.match(templateClient, /ensure-moveflex-default/, 'template client must expose the idempotent MoveFlex default endpoint');
-assert.match(contractForm, /visualFixed \|\| selectedTemplate\.contentMarkdown\.trim\(\)/, 'VISUAL_FIXO and Markdown templates must generate PDF directly');
-assert.match(contractForm, /ContractExecutionClient\.generatePdf\(savedContract\.id, selectedTemplate\.id\)/, 'standard VISUAL_FIXO contract must generate its official PDF automatically after save');
-assert.match(contractForm, /ContractExecutionClient\.generateDocx\(savedContract\.id, selectedTemplate\.id\)/, 'custom DOCX templates must retain their separate DOCX flow');
-assert.doesNotMatch(contractForm, /generatePdfFromDocx/, 'new DOCX-backed contract must not reflow the official Word layout into the legacy server PDF');
-assert.match(executionPanel, /getMoveFlexApprovedContractMaster\(selected\.templateKey\)/, 'contract execution must recognize VISUAL_FIXO standard templates');
-assert.match(executionPanel, /visualFixed \|\| selected\.contentMarkdown\.trim\(\)/, 'VISUAL_FIXO standard must generate PDF instead of DOCX');
+assert.doesNotMatch(contractForm, /ContractExecutionClient\.generatePdf\(savedContract\.id/, 'creation must not generate document evidence automatically');
+assert.doesNotMatch(contractForm, /ContractExecutionClient\.generateDocx\(savedContract\.id/, 'creation must not generate document evidence automatically');
+assert.doesNotMatch(contractForm, /generatePdfFromDocx/, 'creation must not reflow the official Word layout');
+assert.match(executionPanel, /ContractExecutionClient\.generatePdf\(contract\.id\)/, 'contract execution must delegate official generation to the server-authoritative contract model');
+assert.match(executionPanel, /!contract\.templateId && \([\s\S]*selectedTemplateId/, 'contract execution template selection must be guarded exclusively for unlinked template recovery');
 assert.doesNotMatch(executionPanel, /generatePdfFromDocx/, 'contract execution UI must not use the layout-losing DOCX-to-text PDF path');
-assert.match(source, /handleContractSaved[\s\S]*openContractDetails\(result\.contract\.id, 'PDF_SIGNATURE'\)/, 'new contract save must open the PDF/signature flow automatically');
+assert.doesNotMatch(source, /Ativar \/ Categoria|Faturar \/ Categoria/, 'V2 surface must remain free of legacy actions');
 assert.match(contractForm, /Segunda-feira/, 'weekly billing must offer Monday');
 assert.match(contractForm, /Domingo/, 'weekly billing must offer Sunday');
 assert.match(contractForm, /Dia do vencimento no mês \*/, 'non-weekly billing must use a day-of-month field');
@@ -118,9 +126,6 @@ assert.match(executionRoutes, /tradeName: company\.tradeName \|\| ''/, 'contract
 assert.match(executionRoutes, /legalRepresentativeName/, 'contract generator must source the legal representative from the company profile');
 assert.match(executionRoutes, /'company\.address\.full': snapshot\.company\.address\.full/, 'company full address must be exposed to the template renderer');
 
-
-
-
 assert.match(
   templateRoutes,
   /findVersions\(principal\.companyId, key\)[\s\S]*Math\.max\(\.\.\.versions\.map\(\(version\) => version\.versionNumber\), 0\) \+ 1/,
@@ -128,43 +133,55 @@ assert.match(
 );
 assert.match(
   contractForm,
-  /dark:text-slate-200/,
+  /dark:text-graphite-200/,
   'contract form labels must remain readable in dark mode',
 );
 assert.match(
   contractForm,
-  /required && <span className="ml-1 text-red-500" aria-hidden="true">\*<\/span>/,
+  /required && <span className="ml-1 text-error-icon" aria-hidden="true">\*<\/span>/,
   'required contract fields must render a visible red marker',
 );
 assert.match(
   contractForm,
-  /dark:text-slate-300/,
+  /dark:text-graphite-300/,
   'contract attachment helper text must remain readable in dark mode',
 );
+assert.match(templateModal, /Contratos salvos/, 'template manager must expose a dedicated saved-contracts tab');
+assert.match(templateModal, /Novo \/ importar contrato/, 'template manager must expose a dedicated new/import contract tab');
+assert.match(templateModal, /Editar texto no ERP/, 'custom saved contracts must support direct editable text');
+assert.match(templateModal, /Importar DOCX\/PDF/, 'custom saved contracts must support file import');
+assert.match(templateModal, /chooseImportFile/, 'import action must have an explicit file-selection handler');
+assert.match(templateModal, /fileInputRef\.current\?\.click\(\)/, 'clicking Importar DOCX/PDF must open the file chooser immediately');
 assert.match(
   templateModal,
-  /Anexar PDF\/DOCX/,
-  'template modal must expose the file-source action explicitly',
+  /Selecionar \{editing && getMoveFlexApprovedContractMaster\(editing\.templateKey\) \? 'DOCX oficial' : 'DOCX\/PDF'\}/,
+  'custom file import mode must expose an explicit reselect-file action',
 );
-assert.match(
-  templateModal,
-  /Modelos de Contrato MoveFlex/,
-  'contract template manager must expose MoveFlex branding',
-);
-assert.doesNotMatch(templateModal, /buildMoveFlexBaseContractPdf/, 'standard contract manager must not generate a reconstructed base PDF');
-assert.doesNotMatch(templateModal, /Baixar modelo-base MoveFlex/, 'standard contract manager must not offer a derived base document');
-assert.match(templateModal, /Arquivo mestre aprovado • imutável/, 'active standard template must be visibly locked to the approved master');
-assert.match(templateModal, /Fonte antiga\/inválida — substituir por/, 'management must identify an invalid legacy standard source');
-assert.match(templateModal, /Substituir pelo mestre aprovado/, 'management must allow replacing an invalid legacy standard source');
-assert.match(templateModal, /AttachmentClient\.archive\(attachment\.id\)/, 'invalid legacy source must be archived before approved master upload');
-assert.match(templateRoutes, /if \(!activeOnly\) return base/, 'management listing must retain invalid standards for repair');
-assert.match(templateRoutes, /await approvedMasterSource\(tx, principal\.companyId, item, master\)/, 'operational listing must require the exact approved standard source');
-assert.match(executionPanel, /availableIds\.has\(current\)/, 'execution panel must discard a stale invalid template selection');
-assert.match(executionPanel, /operationalTemplateLabel\(item\)/, 'execution selector must use canonical standard labels');
-assert.match(contractForm, /contractTemplateOptionLabel\(item\)/, 'contract form must use canonical standard labels');
-assert.match(executionPanel, /VISUAL_FIXO aprovadas como fundo imutável/, 'execution UI must explain the immutable VISUAL_FIXO workflow');
-assert.match(templateModal, /Carregar arquivo mestre/, 'pending standard template must request the approved master file');
-assert.match(templateModal, /getMoveFlexApprovedContractMaster/, 'template manager must identify standard masters from the immutable registry');
+assert.match(templateModal, /sticky bottom-0/, 'save/cancel actions must remain visible while editing long contract content');
+assert.match(templateModal, /disabled=\{!title\.trim\(\) \|\| \(sourceMode === 'FILE' \? !sourceFile : !content\.trim\(\)\)\}/, 'save button must be enabled only when the selected source is actually ready');
+assert.match(templateModal, /title="Modelos de contrato"/, 'template manager must use the shared modal header');
+assert.doesNotMatch(templateModal, /<h2 className="font-bold">Modelos de contrato<\/h2>/, 'template manager must not render a duplicate inner modal header');
+assert.match(templateModal, /Salvar nova versão/, 'editing a custom saved contract must create a new version instead of overwriting history');
+assert.match(templateModal, /modelo-contrato-/, 'saved editable contracts must use the isolated sequential key family');
+assert.match(templateModal, /número é gerado automaticamente pelo servidor/, 'template manager must explain server-authoritative numbering');
+assert.match(templateModal, /Modelos oficiais MoveFlex/, 'template manager must expose canonical approved master slots separately from custom models');
+assert.match(templateModal, /getMoveFlexApprovedContractMaster/, 'template manager must recognize canonical approved masters');
+assert.match(templateModal, /ContractTemplateClient\.ensureMoveFlexDefault\(\)/, 'template manager must ensure canonical MoveFlex master slots before listing');
+assert.match(templateModal, /Importar arquivo oficial/, 'pending approved master must expose a dedicated official-file import action');
+assert.match(templateModal, /ContractTemplateClient\.promoteFileSource\(editing\.id\)/, 'official master upload must promote the existing canonical slot instead of creating modelo-contrato-N');
+assert.match(templateModal, /AttachmentClient\.archive\(uploadedApprovedSource\.id\)/, 'rejected official master upload must be archived so a retry is possible');
+assert.match(templateModal, /Este modelo oficial não possui edição textual no ERP/, 'official file-backed masters must not pretend to support ERP text editing');
+assert.match(templateRoutes, /nextSavedContractKey/, 'server must allocate sequential saved contract keys');
+assert.match(templateRoutes, /pg_advisory_xact_lock/, 'saved contract sequence must be protected by a transaction-scoped advisory lock');
+assert.match(templateRoutes, /if \(!activeOnly \|\| projected\.generationMode\) operational\.push\(projected\)/, 'management listing must retain invalid standards for repair');
+assert.match(templateRoutes, /await operationalTemplate\(tx, item\)/, 'both catalogs must use validated source projection');
+assert.match(templatePolicy, /item\.sha256 === source\.checksum && item\.fileSize === source\.fileSize/, 'approved sources must match pinned checksum and size');
+assert.doesNotMatch(executionPanel, /availableIds\.has\(current\)/, 'execution panel must not maintain a second template availability state');
+assert.match(executionPanel, /Modelo vinculado ao contrato/, 'execution UI must show that the official model is bound to the contract');
+assert.match(contractForm, /Contrato \$\{String\(number\)\.padStart\(2, '0'\)\}/, 'contract form must show saved templates as Contrato 01, 02, 03...');
+assert.match(contractForm, /contractTemplateOptionLabel\(item\)/, 'contract form must use saved-contract display labels');
+assert.match(executionPanel, /protegido pelo servidor/, 'execution UI must explain server authority over the bound model');
+assert.doesNotMatch(templateModal, /Carregar arquivo mestre/, 'legacy master upload wording must stay out of the repaired canonical flow');
 assert.match(approvedMasterRegistry, /CONTRATO_01_MOVEFLEX_VISUAL_FIXO\.docx/, 'Contract 01 VISUAL_FIXO filename must be pinned');
 assert.match(approvedMasterRegistry, /76bf2d51fef2679b7d47294c35800bbd9c807ab7e40cfd01c171a53a6d0a9b6c/, 'Contract 01 VISUAL_FIXO SHA-256 must be pinned');
 assert.match(approvedMasterRegistry, /fileSize: 4331240/, 'Contract 01 VISUAL_FIXO size must be pinned');
@@ -185,16 +202,23 @@ assert.match(executionRoutes, /GENERATE_PDF_FROM_VISUAL_FIXED_MASTER/, 'VISUAL_F
 assert.match(executionRoutes, /getMoveFlexVisualFixedMissingFields/, 'VISUAL_FIXO generation must preflight required source data before writing a PDF');
 assert.match(executionRoutes, /Preencha os dados obrigatórios antes de gerar o contrato/, 'missing contract data must return an actionable Portuguese error instead of a generic validation message');
 assert.match(executionRoutes, /getMoveFlexApprovedContractMaster\(template\.templateKey\)/, 'standard VISUAL_FIXO must be distinguished from custom templates server-side');
-assert.match(contractForm, /O arquivo mestre aprovado do Contrato 01 ainda não está ativo/, 'new contract creation must fail closed until the approved master is active');
+assert.doesNotMatch(contractForm, /Nenhum contrato salvo está disponível/, 'V2 creation must not require a saved template');
+assert.match(contractForm, /blockedVehicleIds/, 'new contract must hide vehicles already bound to another non-terminal contract');
+assert.match(contractForm, /blockedDriverIds/, 'new contract must hide drivers already bound to another non-terminal contract');
+assert.match(contractForm, /Nenhum veículo disponível para novo contrato/, 'new contract must explain when no vehicle is eligible');
+assert.match(contractForm, /Nenhum motorista disponível para novo contrato/, 'new contract must explain when no driver is eligible');
+assert.match(contractForm, /noVehiclesForNewContract \|\| noDriversForNewContract/, 'new contract save must remain disabled while a required eligible option is unavailable');
+assert.match(contractForm, /isContractBlocking\(item\.status\)/, 'new contract must use the shared blocking-contract authority');
+assert.doesNotMatch(contractForm, /new Set<ContractStatus>/, 'new contract must not maintain a local blocking-status matrix');
 assert.match(
   templateModal,
-  /dark:bg-slate-950\/50 dark:text-slate-200/,
+  /dark:bg-graphite-950\/50 dark:text-graphite-200/,
   'template file input must have an explicit readable dark-mode surface',
 );
 
 assert.match(detailsModal, /Histórico e auditoria do contrato/, 'contract audit tab must identify the server audit view');
 assert.match(detailsModal, /Responsável:/, 'contract audit tab must expose the responsible user');
 assert.match(detailsModal, /Campos alterados:/, 'contract audit tab must summarize changed fields');
-assert.match(detailsModal, /Valores brutos não são exibidos/, 'contract audit tab must avoid raw audit payload values');
+assert.match(detailsModal, /dados técnicos completos não aparecem nesta tela/, 'contract audit tab must avoid raw audit payload values');
 
 console.log('Deferred contract modals regression: PASS');

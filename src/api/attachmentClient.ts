@@ -1,9 +1,11 @@
+import { markBusinessError, readErrorResponse } from './apiErrorPresentation';
 import type { FileAttachment } from '../types/entities';
 
 export class AttachmentApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'AttachmentApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -41,14 +43,10 @@ function validateAttachment(value: unknown): FileAttachment {
 }
 
 async function apiError(response: Response, operation: string): Promise<AttachmentApiError> {
-  let detail = `requisição falhou (${response.status})`;
-  try {
-    const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') detail = payload.error;
-  } catch {
-    // Fail closed with status if body is not JSON.
-  }
-  return new AttachmentApiError(response.status, `${operation}: ${detail}`);
+  const { message, exibivel } = await readErrorResponse(response, `requisição falhou (${response.status})`);
+  // Mensagem declarada vai limpa para a tela; sem declaracao o prefixo da
+  // operacao fica junto, porque o destino dela e o console e nao o usuario.
+  return new AttachmentApiError(response.status, exibivel ? message : `${operation}: ${message}`, exibivel);
 }
 
 export interface AttachmentUploadInput {
@@ -79,6 +77,13 @@ function encodedHeader(value: string): string {
   return encodeURIComponent(value);
 }
 
+export interface AttachmentPagedResponse {
+  items: FileAttachment[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export class AttachmentClient {
   static async list(filters?: { entityType?: string; entityId?: string }): Promise<FileAttachment[]> {
     const params = new URLSearchParams();
@@ -89,6 +94,34 @@ export class AttachmentClient {
     if (!response.ok) throw await apiError(response, 'Falha ao listar anexos');
     const payload = asRecord(await response.json());
     if (!Array.isArray(payload.items)) throw new Error('Invalid attachment list payload');
+    return payload.items.map(validateAttachment);
+  }
+
+  static async listPaged(filters: { entityType?: string; entityId?: string; limit: number; offset: number }): Promise<AttachmentPagedResponse> {
+    const params = new URLSearchParams();
+    if (filters.entityType) params.set('entityType', filters.entityType);
+    if (filters.entityId) params.set('entityId', filters.entityId);
+    params.set('limit', String(filters.limit));
+    params.set('offset', String(filters.offset));
+    const response = await fetch(`/api/attachments?${params.toString()}`, { credentials: 'include' });
+    if (!response.ok) throw await apiError(response, 'Falha ao listar anexos');
+    const payload = asRecord(await response.json());
+    if (!Array.isArray(payload.items)) throw new Error('Invalid attachment list payload');
+    const total = typeof payload.total === 'number' ? payload.total : payload.items.length;
+    return {
+      items: payload.items.map(validateAttachment),
+      total,
+      limit: filters.limit,
+      offset: filters.offset,
+    };
+  }
+
+  static async listEntityGallery(entityType:'Vehicle'|'Driver',entityId:string):Promise<FileAttachment[]> {
+    const params=new URLSearchParams({entityType,entityId});
+    const response=await fetch(`/api/attachments/gallery?${params.toString()}`,{credentials:'include'});
+    if(!response.ok)throw await apiError(response,'Falha ao carregar arquivos relacionados');
+    const payload=asRecord(await response.json());
+    if(!Array.isArray(payload.items))throw new Error('Invalid attachment gallery payload');
     return payload.items.map(validateAttachment);
   }
 

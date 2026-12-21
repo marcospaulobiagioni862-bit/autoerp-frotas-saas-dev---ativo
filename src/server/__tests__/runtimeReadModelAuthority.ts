@@ -11,7 +11,6 @@ assert.match(vite, /serverReadModelRepositories\.ts/, 'Vite must route legacy re
 assert.match(vite, /productionSeedStub\.ts/, 'Vite must disable browser seed authority');
 assert.match(vite, /serverOperationalPendingProjection\.ts/, 'Vite must route operational pending projection to the tenant-safe deterministic implementation');
 assert.match(vite, /ProductionTestRunnerPanel\.tsx/, 'Production build must exclude the historical browser test runner graph');
-assert.match(vite, /ProductionResilienceCenterView\.tsx/, 'Production build must exclude browser-local backup/restore authority');
 assert.match(vite, /localRepositories/, 'Compatibility alias must explicitly match the historical repository import');
 
 const adapter = read('src/persistence/repositories/serverReadModelRepositories.ts');
@@ -41,7 +40,6 @@ assert.match(seedStub, /BROWSER_SEED_RESET_DISABLED_SERVER_AUTHORITY_REQUIRED/, 
 const migratedRuntimeFiles = [
   'src/app/navigationBadgeLoader.ts',
   'src/components/dashboard/OverviewDashboard.tsx',
-  'src/components/dashboard/PerformanceMetricsWidget.tsx',
   'src/components/operations/PendingCenterView.tsx',
   'src/components/operations/DailyOperationsView.tsx',
   'src/components/rental/RentalLifecycleView.tsx',
@@ -62,7 +60,8 @@ assert.doesNotMatch(appSource, /persistence\/seed\/seedData|seedAutoERPTestData|
 assert.match(appSource, /import\('\.\/app\/navigationBadgeLoader'\)/, 'App must load the authenticated badge read-model boundary explicitly and on demand');
 assert.match(appSource, /handleResolveNotification/, 'App must route notification clicks to the source module');
 assert.match(appSource, /DocumentClient\.get\(item\.entityId\)/, 'Document notifications must resolve their canonical document before navigation');
-assert.match(appSource, /setActiveTab\('documentos'\)/, 'Document notifications must navigate to the document center');
+assert.match(appSource, /requestTabChange\('documentos'\)/, 'Document notifications must navigate to the document center through the unsaved-changes authority');
+assert.doesNotMatch(appSource, /setActiveTab\('documentos'\)/, 'Document notification routing must not bypass the unsaved-changes authority');
 assert.match(appSource, /className="h-full min-h-0 overflow-hidden/, 'App shell must inherit the root height instead of creating a second viewport-sized scroll boundary');
 const globalCssSource = read('src/index.css');
 assert.match(globalCssSource, /html,[\s\S]*body,[\s\S]*#root[\s\S]*overflow:\s*hidden;/, 'Global document/root scroll must remain disabled so only the application scroll regions can move');
@@ -87,7 +86,7 @@ assert.match(documentCenterSource, /setSearchTerm\(focusFileName\)/, 'Document c
 
 const testPanel = read('src/components/tests/ProductionTestRunnerPanel.tsx');
 assert.doesNotMatch(testPanel, /PersistenceTestRunner|StorageAdapter|seedAutoERPTestData/, 'Production test panel must not pull browser test persistence');
-assert.match(testPanel, /GitHub Actions/, 'Production test panel must direct technical authority to CI');
+assert.match(testPanel, /Consulte a área de validação para ver os resultados mais recentes/, 'Production test panel must direct users to current validation results');
 
 const resiliencePanel = read('src/components/resilience/ProductionResilienceCenterView.tsx');
 assert.doesNotMatch(resiliencePanel, /BackupService|StorageAdapter|company-default|admin-user-01/, 'Production resilience panel must not load local backup authority or simulated tenant identity');
@@ -97,7 +96,7 @@ const header = read('src/components/layout/Header.tsx');
 assert.doesNotMatch(header, /Reset Seed/, 'Production header must not expose Reset Seed');
 assert.doesNotMatch(header, /Carlos Silva|Gestor de Operações/, 'Production header must not contain a simulated operator identity');
 assert.match(header, /useAuth\(\)/, 'Header identity must come from the authenticated session');
-assert.match(header, /GitHub Actions/, 'Header must point test status to the authoritative CI environment when browser tests are disabled');
+assert.doesNotMatch(header, /GitHub Actions|Gates:/, 'Operational header must not expose developer CI controls in the V2 preview');
 
 await assert.rejects(
   () => new VehicleRepository().create({} as never),

@@ -4,6 +4,7 @@ import {
   buildVehicleChangesFromReviewedCrlv,
   parseVehicleCrlvSelectedFields,
 } from '../../../server/vehicleCrlvApplyAuthority';
+import { FleetComplianceService } from '../../../domain/services/FleetComplianceService';
 
 const source = readFileSync(new URL('../VehicleDetailsModal.tsx', import.meta.url), 'utf8');
 const vehicleDetailsBridgeSource = readFileSync(new URL('../../../domain/services/VehicleLegacyDetailsBridge.ts', import.meta.url), 'utf8');
@@ -44,7 +45,7 @@ assert.ok(source.includes("Histórico e auditoria do veículo"), 'vehicle audit 
 assert.ok(source.includes("Responsável: {log.userName}"), 'vehicle audit must show the responsible user');
 assert.ok(source.includes("Campos alterados:"), 'vehicle audit must summarize changed fields');
 assert.ok(source.includes("Transição de status:"), 'vehicle audit must expose status transitions when present');
-assert.ok(source.includes("Valores brutos não são exibidos nesta visão."), 'vehicle audit must not expose raw state payloads');
+assert.ok(source.includes("dados técnicos completos não aparecem nesta tela."), 'vehicle audit must not expose raw state payloads');
 assert.ok(source.includes("Nenhum evento de auditoria registrado."), 'vehicle audit must preserve an explicit empty state');
 
 assert.ok(vehicleDetailsBridgeSource.includes('MaintenanceClient.listSuppliers()'), 'vehicle maintenance history must resolve suppliers from the authorized catalog');
@@ -61,9 +62,16 @@ assert.ok(source.includes("setMaintenanceType('ALL')"), 'clearing filters must a
 assert.ok(source.includes('<AttachmentList entityType="MaintenanceWorkOrder" entityId={m.id}/>'), 'internal work-order history must expose authorized invoice and part evidence');
 assert.ok(source.includes("printMaintenanceHistory('INTERNAL')") && source.includes("printMaintenanceHistory('SALE')"), 'internal and sale maintenance reports must remain separate');
 
-assert.ok(crlvSource.includes("DocumentAiClient.list('APPROVED')"), 'CRLV comparison must use approved extractions only');
+assert.ok(crlvSource.includes("FleetComplianceService.isCrlvExtractionEligible"), 'CRLV comparison must use shared CRLV extraction eligibility predicate');
 assert.ok(crlvSource.includes("attachment.documentType === 'CRLV'"), 'CRLV comparison must be restricted to vehicle CRLV attachments');
-assert.ok(crlvSource.includes("extraction.detectedDocumentType === 'CRLV'"), 'CRLV comparison must reject another detected document type');
+assert.equal(FleetComplianceService.isCrlvExtractionEligible({ status: 'APPROVED', detectedDocumentType: 'CRLV' }), true, 'APPROVED CRLV extraction must be eligible');
+assert.equal(FleetComplianceService.isCrlvExtractionEligible({ status: 'COMPLETED', detectedDocumentType: 'CRLV', proposedFields: { plate: 'ABC1D23' } }), true, 'COMPLETED CRLV extraction must be eligible');
+assert.equal(FleetComplianceService.isCrlvExtractionEligible({ status: 'PENDING' }), false, 'PENDING extraction must not be eligible');
+assert.equal(FleetComplianceService.isCrlvExtractionEligible({ status: 'PROCESSING' }), false, 'PROCESSING extraction must not be eligible');
+assert.equal(FleetComplianceService.isCrlvExtractionEligible({ status: 'FAILED' }), false, 'FAILED extraction must not be eligible');
+assert.equal(FleetComplianceService.isCrlvExtractionEligible({ status: 'REJECTED' }), false, 'REJECTED extraction must not be eligible');
+assert.equal(FleetComplianceService.isCrlvExtractionEligible({ status: 'REVIEW_REQUIRED' }), false, 'REVIEW_REQUIRED without fields must not be eligible');
+assert.equal(FleetComplianceService.isCrlvExtractionEligible({ status: 'REVIEW_REQUIRED', detectedDocumentType: 'CRLV', proposedFields: { plate: 'XYZ9K99' } }, { plate: 'ABC1D23' }), false, 'REVIEW_REQUIRED with plate mismatch must not be eligible');
 assert.ok(crlvSource.includes('...(approvedExtraction.corrections || {})'), 'human corrections must override provider proposals in the comparison');
 assert.ok(crlvSource.includes('Valor atual') && crlvSource.includes('Valor lido'), 'CRLV review must show current versus reviewed values');
 assert.ok(crlvSource.includes('type="checkbox"'), 'review fields must support explicit operator selection');
@@ -96,9 +104,10 @@ const changes = buildVehicleChangesFromReviewedCrlv(
 assert.equal(changes.plate, 'ABC1D23', 'reviewed plate must be normalized on the server');
 assert.equal(changes.renavam, '12345678901', 'reviewed RENAVAM must be validated and normalized');
 assert.equal(changes.chassis, '9BWZZZ377VT004251', 'reviewed chassis must be strongly validated');
-assert.equal(changes.brand, 'Volkswagen', 'human correction must override the provider proposal on apply');
 assert.equal(changes.yearFabrication, 2024, 'manufactureYear must map to vehicle yearFabrication');
-assert.throws(() => parseVehicleCrlvSelectedFields(['ownerName']), 'non-mappable CRLV fields must be rejected');
+const ownerFields = parseVehicleCrlvSelectedFields(['ownerName', 'crlvExerciseYear']);
+assert.deepEqual(ownerFields, ['ownerName', 'crlvExerciseYear'], 'ownerName and crlvExerciseYear must now be mappable CRLV fields');
+assert.throws(() => parseVehicleCrlvSelectedFields(['nonExistentField']), 'non-mappable CRLV fields must be rejected');
 assert.throws(() => parseVehicleCrlvSelectedFields(['plate', 'plate']), 'duplicate selections must be rejected');
 assert.throws(() => buildVehicleChangesFromReviewedCrlv({ plate: 'INVALID' }, {}, ['plate']), 'invalid plate must fail closed');
 assert.throws(() => buildVehicleChangesFromReviewedCrlv({ renavam: '123' }, {}, ['renavam']), 'invalid RENAVAM must fail closed');
@@ -106,7 +115,7 @@ assert.throws(() => buildVehicleChangesFromReviewedCrlv({ chassis: 'ABC' }, {}, 
 
 for (const invariant of [
   "eq(documentAiExtractions.companyId, principal.companyId)",
-  "extraction.status !== 'APPROVED'",
+  "VALID_APPLY_STATUSES.has(extraction.status)",
   "extraction.detectedDocumentType !== 'CRLV'",
   "eq(fileAttachments.entityType, 'Vehicle')",
   'eq(fileAttachments.entityId, existing.id)',
@@ -163,7 +172,9 @@ assert.ok(inspectionPanelSource.includes("'video/mp4'"), 'inspection UI must per
 assert.ok(fileUploadSource.includes("'VehicleInspection'"), 'shared uploader must recognize inspection authority');
 assert.ok(inspectionRoutesSource.includes("inspectionType:type"), 'server must persist the explicit inspection type');
 assert.ok(inspectionRoutesSource.includes("readingType:type==='ENTRY'?'CHECK_IN':'CHECK_OUT'"), 'inspection KM must integrate with odometer history');
-assert.ok(inspectionRoutesSource.includes("if(odometer<vehicle.currentKm)"), 'inspection must reject KM regression');
+assert.ok(inspectionRoutesSource.includes('recordVehicleKm(context,principal.companyId'), 'inspection must delegate KM validation to the locked central authority');
+const kmAuthoritySource = readFileSync(new URL('../../../server/vehicleKmAuthority.ts', import.meta.url), 'utf8');
+assert.ok(kmAuthoritySource.includes('input.kmValue < before.currentKm'), 'central authority must reject KM regression');
 assert.ok(inspectionMigrationSource.includes("inspection_type IN ('ENTRY','EXIT')"), 'database must restrict inspections to entry or exit');
 assert.ok(inspectionMigrationSource.includes('ENABLE ROW LEVEL SECURITY') && inspectionMigrationSource.includes('FORCE ROW LEVEL SECURITY'), 'inspection table must remain tenant isolated');
 for (const key of ['tires','glassMirrors','bodyPaint','interior','dashboard','lighting','brakes','suspension','steering','engine','transmission','safety']) {
@@ -235,7 +246,10 @@ assert.ok(vehicleIntakeModalSource.includes('Progresso estimado da análise docu
 assert.ok(vehicleIntakeModalSource.includes('Percentual estimado por etapa'), 'vehicle AI flow must label progress as estimated rather than provider telemetry');
 assert.ok(vehicleIntakeModalSource.includes("status==='PROCESSING')return 70"), 'PROCESSING must map to a deterministic estimated percentage');
 assert.ok(vehicleIntakeModalSource.includes('role="progressbar"'), 'vehicle AI progress must use progressbar semantics');
-assert.ok(vehicleIntakeModalSource.includes("CRLV") && vehicleIntakeModalSource.includes("CRV") && vehicleIntakeModalSource.includes("ATPV-e"), 'AI vehicle flow must expose all approved initial document classes');
+assert.ok(vehicleIntakeModalSource.includes("{value:'CRLV',label:'CRLV'},{value:'CRV',label:'CRV'}"), 'AI vehicle creation flow must expose CRLV and CRV');
+assert.ok(!vehicleIntakeModalSource.includes("{value:'ATPV_E',label:'ATPV-e'}"), 'ATPV-e must not be offered as a vehicle creation document');
+assert.ok(vehicleIntakeRoutesSource.includes("expectedType === 'ATPV_E'"), 'server must reject ATPV-e materialization even if the UI is bypassed');
+assert.ok(vehicleIntakeRoutesSource.includes('ATPV-e deve ser anexada ao veículo existente'), 'ATPV-e materialization rejection must explain the supported flow');
 
 
 

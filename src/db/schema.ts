@@ -1,5 +1,5 @@
-import { isNotNull } from 'drizzle-orm';
-import { pgTable, text, timestamp, boolean, integer, numeric, index, uniqueIndex, unique, jsonb } from 'drizzle-orm/pg-core';
+import { isNotNull, sql } from 'drizzle-orm';
+import { pgTable, text, date, timestamp, boolean, integer, numeric, index, uniqueIndex, unique, jsonb, check, foreignKey, pgPolicy, primaryKey } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
 // Tenants / Companies
@@ -31,6 +31,9 @@ export const tenantOperationalConfigs = pgTable('tenant_operational_configs', {
   currency: text('currency').notNull().default('BRL'),
   maxVehiclesLimit: integer('max_vehicles_limit').notNull().default(500),
   maxDriversLimit: integer('max_drivers_limit').notNull().default(1000),
+  documentRedDays: integer('document_red_days').notNull().default(7),
+  documentYellowDays: integer('document_yellow_days').notNull().default(15),
+  logoUrl: text('logo_url'),
   updatedAt: timestamp('updated_at', { mode: 'string' }).notNull().defaultNow(),
   updatedBy: text('updated_by').notNull(),
 });
@@ -41,8 +44,11 @@ export const users = pgTable('users', {
   name: text('name').notNull(),
   email: text('email').notNull().unique(),
   role: text('role').notNull(),
+  phone: text('phone'),
+  avatarUrl: text('avatar_url'),
   active: boolean('active').notNull().default(true),
   permissions: text('permissions').array(),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true, mode: 'string' }),
   createdAt: timestamp('created_at', { mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { mode: 'string' }).notNull().defaultNow(),
 });
@@ -66,6 +72,17 @@ export const vehicles = pgTable('vehicles', {
   acquisitionValue: numeric('acquisition_value', { precision: 12, scale: 2 }).notNull().default('0'),
   currentValue: numeric('current_value', { precision: 12, scale: 2 }).notNull().default('0'),
   rentalValueBase: numeric('rental_value_base', { precision: 12, scale: 2 }).notNull().default('0'),
+  ownerType: text('owner_type').notNull().default('COMPANY'),
+  ownerName: text('owner_name'),
+  ownerDocument: text('owner_document'),
+  possessionType: text('possession_type').notNull().default('PROPRIO'),
+  financialRestriction: text('financial_restriction').notNull().default('NONE'),
+  financialInstitution: text('financial_institution'),
+  crlvExerciseYear: integer('crlv_exercise_year'),
+  registrationCity: text('registration_city'),
+  registrationState: text('registration_state'),
+  claSecurityCode: text('cla_security_code'),
+  sneCoverageStatus: text('sne_coverage_status').notNull().default('NAO_ADERIDO'),
   status: text('status').notNull(),
   notes: text('notes'),
   currentDriverId: text('current_driver_id'),
@@ -78,6 +95,32 @@ export const vehicles = pgTable('vehicles', {
   unq_renavam: unique().on(t.companyId, t.renavam),
   idx_company_status: index('idx_veh_company_status').on(t.companyId, t.status),
 }));
+
+export const vehicleOwnershipHistory = pgTable('vehicle_ownership_history', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id').notNull(),
+  vehicleId: text('vehicle_id').notNull(),
+  ownerType: text('owner_type').notNull(),
+  ownerName: text('owner_name').notNull(),
+  ownerDocument: text('owner_document'),
+  possessionType: text('possession_type').notNull(),
+  financialRestriction: text('financial_restriction').notNull().default('NONE'),
+  financialInstitution: text('financial_institution'),
+  effectiveFrom: timestamp('effective_from', { mode: 'string' }).notNull(),
+  effectiveTo: timestamp('effective_to', { mode: 'string' }),
+  reason: text('reason'),
+  documentAttachmentId: text('document_attachment_id'),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  vehicleIdx: index('idx_voh_vehicle').on(t.companyId, t.vehicleId),
+  effectiveIdx: index('idx_voh_effective').on(t.companyId, t.effectiveFrom, t.effectiveTo),
+  tenantPolicy: pgPolicy('tenant_isolation_vehicle_ownership_history', {
+    for: 'all',
+    using: sql`${t.companyId} = current_setting('app.current_tenant', true)`,
+    withCheck: sql`${t.companyId} = current_setting('app.current_tenant', true)`,
+  }),
+})).enableRLS();
 
 export const vehicleInspections = pgTable('vehicle_inspections', {
   id: text('id').primaryKey(),
@@ -113,7 +156,6 @@ export const vehicleKmRecords = pgTable('vehicle_km_records', {
   createdAt: timestamp('created_at', { mode: 'string' }).notNull().defaultNow(),
 }, (t) => ({
   idxCompanyVehicleDate: index('idx_vehicle_km_company_vehicle_date').on(t.companyId, t.vehicleId, t.recordDate, t.createdAt),
-  unqExactReading: unique('uq_vehicle_km_exact_reading').on(t.companyId, t.vehicleId, t.kmValue, t.readingType, t.recordDate),
 }));
 
 export const drivers = pgTable('drivers', {
@@ -143,12 +185,15 @@ export const driverHealthProfiles = pgTable('driver_health_profiles', {
   allergies: text('allergies'),
   relevantConditions: text('relevant_conditions'),
   continuousMedications: text('continuous_medications'),
+  controlledMedications: text('controlled_medications'),
   emergencyContactName: text('emergency_contact_name'),
   emergencyContactRelationship: text('emergency_contact_relationship'),
   emergencyContactPhone: text('emergency_contact_phone'),
   emergencyNotes: text('emergency_notes'),
   lastUpdateDate: timestamp('last_update_date', { mode: 'string' }),
   responsibleUser: text('responsible_user'),
+  lgpdConsentAt: timestamp('lgpd_consent_at', { mode: 'string' }),
+  lgpdConsentVersion: text('lgpd_consent_version'),
   createdAt: timestamp('created_at', { mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { mode: 'string' }).notNull().defaultNow(),
 }, (t) => ({
@@ -156,6 +201,55 @@ export const driverHealthProfiles = pgTable('driver_health_profiles', {
   idx_company: index('idx_driver_health_profiles_company').on(t.companyId),
   idx_driver: index('idx_driver_health_profiles_driver').on(t.driverId),
 }));
+
+export const driverFormTokens = pgTable('driver_form_tokens', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id').notNull(),
+  driverId: text('driver_id').notNull(),
+  token: text('token').notNull().unique(),
+  createdBy: text('created_by').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true, mode: 'string' }),
+  openedAt: timestamp('opened_at', { withTimezone: true, mode: 'string' }),
+  openedIp: text('opened_ip'),
+  consumedIp: text('consumed_ip'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  idx_company: index('idx_driver_form_tokens_company').on(t.companyId),
+  idx_driver: index('idx_driver_form_tokens_driver').on(t.driverId),
+  idx_token: index('idx_driver_form_tokens_token').on(t.token),
+}));
+
+// Existing table from 0023; 0075 adds only the nullable fixed daily amount.
+export const financeLateChargeRules = pgTable('finance_late_charge_rules', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id').notNull(),
+  obligationType: text('obligation_type').notNull(),
+  gracePeriodDays: integer('grace_period_days').notNull(),
+  finePercent: numeric('fine_percent', { precision: 7, scale: 4 }).notNull(),
+  dailyInterestPercent: numeric('daily_interest_percent', { precision: 9, scale: 6 }).notNull(),
+  dailyInterestAmount: numeric('daily_interest_amount', { precision: 12, scale: 2 }),
+  active: boolean('active').notNull().default(true),
+  createdBy: text('created_by').notNull(),
+  updatedBy: text('updated_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, t => ({
+  companyType: unique('finance_late_charge_rules_company_type_unique').on(t.companyId, t.obligationType),
+  companyFk: foreignKey({ name: 'finance_late_charge_rules_company_fk', columns: [t.companyId], foreignColumns: [companies.id] }),
+  companyActive: index('idx_finance_late_charge_rules_company_active').on(t.companyId, t.obligationType, t.active),
+  typeCheck: check('finance_late_charge_rules_obligation_type_check', sql`${t.obligationType} IN ('RECEIVABLE','PAYABLE')`),
+  graceCheck: check('finance_late_charge_rules_grace_period_days_check', sql`${t.gracePeriodDays} BETWEEN 0 AND 365`),
+  fineCheck: check('finance_late_charge_rules_fine_percent_check', sql`${t.finePercent} BETWEEN 0 AND 100`),
+  percentCheck: check('finance_late_charge_rules_daily_interest_percent_check', sql`${t.dailyInterestPercent} BETWEEN 0 AND 10`),
+  amountCheck: check('finance_late_charge_rules_daily_interest_amount_check', sql`${t.dailyInterestAmount} >= 0`),
+  tenantPolicy: pgPolicy('finance_late_charge_rules_tenant_policy', {
+    for: 'all',
+    using: sql`${t.companyId} = nullif(current_setting('app.current_tenant', true), '')`,
+    withCheck: sql`${t.companyId} = nullif(current_setting('app.current_tenant', true), '')`,
+  }),
+})).enableRLS();
 
 export const contracts = pgTable('contracts', {
   id: text('id').primaryKey(),
@@ -207,6 +301,9 @@ export const contractTemplates = pgTable('contract_templates', {
   updatedAt: timestamp('updated_at', { mode: 'string' }).notNull().defaultNow(),
 }, (t) => ({
   unqVersion: uniqueIndex('uq_contract_template_version').on(t.companyId, t.templateKey, t.versionNumber),
+  unqSingleCurrent: uniqueIndex('uq_contract_template_single_current')
+    .on(t.companyId, t.templateKey)
+    .where(sql`is_current = true`),
   idxCurrent: index('idx_contract_template_company_current').on(t.companyId, t.isCurrent, t.isActive, t.isArchived),
 }));
 
@@ -240,10 +337,13 @@ export const financialCategories = pgTable('financial_categories', {
   name: text('name').notNull(),
   type: text('type').notNull(),
   parentId: text('parent_id'),
+  dreGroup: text('dre_group'),
   active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at', { mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { mode: 'string' }).notNull().defaultNow(),
-});
+}, (t) => ({
+  unqCompanyLowerNameType: uniqueIndex('uq_financial_categories_company_lower_name_type').on(t.companyId, sql`lower(${t.name})`, t.type),
+}));
 
 export const financialAccounts = pgTable('financial_accounts', {
   id: text('id').primaryKey(),
@@ -275,6 +375,7 @@ export const accountReceivables = pgTable('account_receivables', {
   discountAmount: numeric('discount_amount', { precision: 12, scale: 2 }).notNull().default('0'),
   fineAmount: numeric('fine_amount', { precision: 12, scale: 2 }).notNull().default('0'),
   interestAmount: numeric('interest_amount', { precision: 12, scale: 2 }).notNull().default('0'),
+  additionalAmount: numeric('additional_amount', { precision: 12, scale: 2 }).notNull().default('0'),
   updatedAmount: numeric('updated_amount', { precision: 12, scale: 2 }).notNull(),
   paidAmount: numeric('paid_amount', { precision: 12, scale: 2 }).notNull().default('0'),
   balanceAmount: numeric('balance_amount', { precision: 12, scale: 2 }).notNull(),
@@ -321,6 +422,7 @@ export const accountPayables = pgTable('account_payables', {
   discountAmount: numeric('discount_amount', { precision: 12, scale: 2 }).notNull().default('0'),
   fineAmount: numeric('fine_amount', { precision: 12, scale: 2 }).notNull().default('0'),
   interestAmount: numeric('interest_amount', { precision: 12, scale: 2 }).notNull().default('0'),
+  additionalAmount: numeric('additional_amount', { precision: 12, scale: 2 }).notNull().default('0'),
   updatedAmount: numeric('updated_amount', { precision: 12, scale: 2 }).notNull(),
   paidAmount: numeric('paid_amount', { precision: 12, scale: 2 }).notNull().default('0'),
   balanceAmount: numeric('balance_amount', { precision: 12, scale: 2 }).notNull(),
@@ -496,7 +598,8 @@ export const maintenance = pgTable('maintenance', {
 export const trafficTickets = pgTable('traffic_tickets', {
   id: text('id').primaryKey(),
   companyId: text('company_id').notNull(),
-  vehicleId: text('vehicle_id').notNull(),
+  vehicleId: text('vehicle_id'),
+  vehiclePlate: text('vehicle_plate'),
   driverId: text('driver_id'),
   autoNumber: text('auto_number').notNull(),
   amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
@@ -504,13 +607,57 @@ export const trafficTickets = pgTable('traffic_tickets', {
   status: text('status').notNull(),
 });
 
+// PH-074. Calendario de IPVA e licenciamento por final de placa. As datas sao
+// CADASTRADAS, nunca embutidas no codigo: a Sefaz publica um calendario por ano e
+// chutar vencimento de imposto gera multa para o cliente.
+export const vehicleTaxCalendar = pgTable('vehicle_tax_calendar', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id').notNull(),
+  uf: text('uf').notNull(),
+  referenceYear: integer('reference_year').notNull(),
+  plateLastDigit: integer('plate_last_digit').notNull(),
+  taxType: text('tax_type').notNull(),
+  installment: integer('installment').notNull().default(1),
+  dueDate: date('due_date').notNull(),
+  notes: text('notes'),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  entrada: uniqueIndex('uq_vehicle_tax_calendar_entry').on(
+    table.companyId, table.uf, table.referenceYear, table.plateLastDigit, table.taxType, table.installment,
+  ),
+  busca: index('idx_vehicle_tax_calendar_lookup').on(
+    table.companyId, table.uf, table.referenceYear, table.plateLastDigit,
+  ),
+  tenantPolicy: pgPolicy('tenant_isolation_vehicle_tax_calendar', {
+    as: 'permissive', for: 'all',
+    using: sql`company_id = current_setting('app.current_tenant', true)`,
+    withCheck: sql`company_id = current_setting('app.current_tenant', true)`,
+  }),
+}));
+
 export const trackers = pgTable('trackers', {
   id: text('id').primaryKey(),
   companyId: text('company_id').notNull(),
   vehicleId: text('vehicle_id').notNull(),
-  serialNumber: text('serial_number').notNull(),
+  serialNumber: text('serial_number'),
+  equipmentModel: text('equipment_model'),
+  imei: text('imei'),
+  chipCarrier: text('chip_carrier'),
+  chipNumber: text('chip_number'),
+  monthlyCost: numeric('monthly_cost', { precision: 12, scale: 2 }),
+  installationDate: date('installation_date'),
+  supplierId: text('supplier_id'),
+  providerName: text('provider_name'),
+  providerContact: text('provider_contact'),
+  portalUrl: text('portal_url'),
   status: text('status').notNull(),
+  notes: text('notes'),
   lastPing: timestamp('last_ping', { mode: 'string' }),
+  createdBy: text('created_by'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 });
 
 export const fileAttachments = pgTable('file_attachments', {
@@ -611,3 +758,42 @@ export const communicationLogs = pgTable('communication_logs', {
   status: text('status').notNull(),
   sentAt: timestamp('sent_at', { mode: 'string' }).notNull().defaultNow(),
 });
+
+// Violacoes de CSP relatadas pelo navegador, agregadas por assinatura. Nao tem
+// company_id de proposito: o relatorio chega sem sessao, e isto e dado
+// operacional de diagnostico, nao dado de cliente.
+export const cspViolationReports = pgTable('csp_violation_reports', {
+  signature: text('signature').primaryKey(),
+  directive: text('directive').notNull(),
+  blockedUri: text('blocked_uri').notNull(),
+  documentUri: text('document_uri').notNull(),
+  occurrences: integer('occurrences').notNull().default(1),
+  firstSeen: timestamp('first_seen', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  lastSeen: timestamp('last_seen', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+});
+
+// Composicao de baixa: o retrato do titulo antes e depois, mais os ajustes
+// aplicados. E o que torna o estorno reversivel.
+//
+// Vivia dentro de audit_logs, e por isso limpar uma tabela chamada "logs"
+// destruia a capacidade de estornar dinheiro. Aqui o nome e as constraints
+// dizem o que o dado e: chave composta impede duplicata (que antes bloqueava o
+// estorno para sempre), e os dois CHECK movem para o banco validacoes que
+// antes eram feitas em codigo na hora da leitura.
+export const settlementCompositions = pgTable('settlement_compositions', {
+  companyId: text('company_id').notNull(),
+  transactionId: text('transaction_id').notNull(),
+  obligationId: text('obligation_id').notNull(),
+  composition: jsonb('composition').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.companyId, t.transactionId], name: 'settlement_compositions_pkey' }),
+  obligationIdx: index('idx_settlement_compositions_company_obligation').on(t.companyId, t.obligationId),
+  versionCheck: check('settlement_compositions_version_chk', sql`coalesce(${t.composition}->>'version','') = '1'`),
+  transactionCheck: check('settlement_compositions_transaction_chk', sql`coalesce(${t.composition}->>'transactionId','') = ${t.transactionId}`),
+  tenantPolicy: pgPolicy('tenant_isolation_settlement_compositions', {
+    for: 'all',
+    using: sql`${t.companyId} = current_setting('app.current_tenant', true)`,
+    withCheck: sql`${t.companyId} = current_setting('app.current_tenant', true)`,
+  }),
+})).enableRLS();

@@ -1,3 +1,4 @@
+import { markBusinessError, readErrorResponse } from './apiErrorPresentation';
 export type DriverDocumentIntakeStatus =
   | 'DRAFT'
   | 'DOCUMENT_UPLOADED'
@@ -169,14 +170,12 @@ function validateApprovedCnhDraft(value: unknown): ApprovedCnhDriverDraft {
   return item as ApprovedCnhDriverDraft;
 }
 
-async function errorMessage(response: Response): Promise<string> {
-  try {
-    const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') return payload.error;
-  } catch {
-    // Fail closed with HTTP status if the body is not JSON.
-  }
-  return `Driver document intake request failed (${response.status})`;
+async function erroDaApi(response: Response): Promise<Error> {
+  const { message, exibivel } = await readErrorResponse(
+    response,
+    `Driver document intake request failed (${response.status})`,
+  );
+  return markBusinessError(new Error(message), exibivel);
 }
 
 export class DriverDocumentIntakeClient {
@@ -187,13 +186,13 @@ export class DriverDocumentIntakeClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ idempotencyKey }),
     });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     return validate(asRecord(await response.json()).item);
   }
 
   static async get(id: string): Promise<DriverDocumentIntake> {
     const response = await fetch(`/api/driver-document-intakes/${encodeURIComponent(id)}`, { credentials: 'include' });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     return validate(asRecord(await response.json()).item);
   }
 
@@ -204,7 +203,7 @@ export class DriverDocumentIntakeClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({}),
     });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     const payload = asRecord(await response.json());
     if (typeof payload.created !== 'boolean') throw new Error('Invalid driver document intake extraction payload');
     return { item: validateExtractionSummary(payload.item), created: payload.created };
@@ -214,7 +213,7 @@ export class DriverDocumentIntakeClient {
     const response = await fetch(`/api/driver-document-intakes/${encodeURIComponent(id)}/approved-cnh-draft`, {
       credentials: 'include',
     });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     return validateApprovedCnhDraft(asRecord(await response.json()).draft);
   }
 
@@ -225,7 +224,7 @@ export class DriverDocumentIntakeClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(expectedDriverId ? { expectedDriverId } : {}),
     });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     return validateMaterializationResult(asRecord(await response.json()).item);
   }
 
@@ -236,7 +235,7 @@ export class DriverDocumentIntakeClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ driverId }),
     });
-    if (!response.ok) throw new Error(await errorMessage(response));
+    if (!response.ok) throw await erroDaApi(response);
     return validatePromotionResult(asRecord(await response.json()).item);
   }
 }

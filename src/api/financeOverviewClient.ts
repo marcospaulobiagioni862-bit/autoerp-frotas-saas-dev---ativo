@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export interface FinanceOverviewSummary {
   totalReceivable: number;
   totalPayable: number;
@@ -5,9 +6,10 @@ export interface FinanceOverviewSummary {
 }
 
 export class FinanceOverviewApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceOverviewApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -37,15 +39,17 @@ export class FinanceOverviewClient {
 
     if (!response.ok) {
       let message = `Finance overview request failed (${response.status})`;
+      let exibivel = false;
       try {
         const payload = asRecord(await response.json());
         if (typeof payload.error === 'string' && payload.error) {
           message = payload.error;
+          exibivel = payload.exibivel === true;
         }
       } catch {
         // Fail closed. Never fall back to browser financial repositories.
       }
-      throw new FinanceOverviewApiError(response.status, message);
+      throw new FinanceOverviewApiError(response.status, message, exibivel);
     }
 
     const payload = asRecord(await response.json());

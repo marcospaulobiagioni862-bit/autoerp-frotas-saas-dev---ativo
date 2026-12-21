@@ -6,7 +6,7 @@ import { canManuallyTransitionVehicleStatus } from '../domain/fleet/vehicleStatu
 import { AuditAction, VehicleStatus } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
 
-type VehicleLifecycleAction = 'SOLD' | 'ARCHIVED';
+type VehicleLifecycleAction = 'SOLD' | 'ARCHIVED' | 'RESTORED';
 
 class VehicleLifecycleValidationError extends Error {}
 class VehicleLifecycleConflictError extends Error {}
@@ -41,12 +41,29 @@ function requireWritePrincipal(req: Request, res: Response): AuthenticatedPrinci
     return null;
   }
   const role = String(principal.role || '').toUpperCase();
+  if (role === 'ADMIN') return principal;
   const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!WRITE_ROLES.has(role) && !permissions.includes('*') && !permissions.includes('CHANGE_VEHICLE_STATUS')) {
-    res.status(403).json({ error: 'Forbidden' });
+  if (permissions.includes('*') || permissions.includes('CHANGE_VEHICLE_STATUS')) {
+    return principal;
+  }
+  res.status(403).json({ error: 'Forbidden' });
+  return null;
+}
+
+function requireArchivePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
+  const principal = principalFrom(req);
+  if (!principal?.userId || !principal.companyId) {
+    res.status(401).json({ error: 'Unauthorized: Authentication required' });
     return null;
   }
-  return principal;
+  const role = String(principal.role || '').toUpperCase();
+  if (role === 'ADMIN') return principal;
+  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
+  if (permissions.includes('*') || permissions.includes('ARCHIVE_VEHICLE')) {
+    return principal;
+  }
+  res.status(403).json({ error: 'Forbidden' });
+  return null;
 }
 
 function requiredText(value: unknown, field: string): string {
@@ -83,29 +100,32 @@ function requiredKm(value: unknown): number {
 
 function sendError(res: Response, error: unknown): void {
   if (error instanceof VehicleLifecycleValidationError) {
-    res.status(400).json({ error: 'Invalid vehicle lifecycle request' });
+    res.status(400).json({ error: 'Solicitação de ciclo de vida do veículo inválida' });
     return;
   }
   if (error instanceof VehicleLifecycleConflictError) {
-    res.status(409).json({ error: 'Vehicle lifecycle conflict' });
+    res.status(409).json({ error: error.message || 'Conflito no ciclo de vida do veículo' });
     return;
   }
   if (error instanceof VehicleLifecycleNotFoundError) {
-    res.status(404).json({ error: 'Not found' });
+    res.status(404).json({ error: 'Veículo não encontrado' });
     return;
   }
   console.error('AUTOERP_VEHICLE_LIFECYCLE_FAILURE', error);
-  res.status(500).json({ error: 'Vehicle lifecycle operation failed' });
+  res.status(500).json({ error: 'Falha ao processar o ciclo de vida do veículo' });
 }
 
 async function loadLifecycleRows(txContext: any, companyId: string, vehicleId: string) {
   const raw = txContext.getRawTransaction();
   const result: any = await raw.execute(sql`
-    SELECT id, action, effective_date, reason, disposal_type, sale_value,
-           buyer_name, buyer_document, final_km, notes, created_by, created_at
-    FROM vehicle_lifecycle_events
-    WHERE company_id=${companyId} AND vehicle_id=${vehicleId}
-    ORDER BY created_at DESC, id DESC
+    SELECT event.id, event.action, event.effective_date, event.reason, event.disposal_type, event.sale_value,
+           event.buyer_name, event.buyer_document, event.buyer_phone, event.buyer_email, event.final_km, event.notes, event.created_by,
+           creator.name AS created_by_name, event.created_at
+    FROM vehicle_lifecycle_events event
+    LEFT JOIN users creator
+      ON creator.company_id=event.company_id AND creator.id=event.created_by
+    WHERE event.company_id=${companyId} AND event.vehicle_id=${vehicleId}
+    ORDER BY event.created_at DESC, event.id DESC
   `);
   return (result.rows || []).map((row: any) => ({
     id: String(row.id),
@@ -116,9 +136,12 @@ async function loadLifecycleRows(txContext: any, companyId: string, vehicleId: s
     saleValue: row.sale_value == null ? undefined : Number(row.sale_value),
     buyerName: row.buyer_name == null ? undefined : String(row.buyer_name),
     buyerDocument: row.buyer_document == null ? undefined : String(row.buyer_document),
+    buyerPhone: row.buyer_phone == null ? undefined : String(row.buyer_phone),
+    buyerEmail: row.buyer_email == null ? undefined : String(row.buyer_email),
     finalKm: row.final_km == null ? undefined : Number(row.final_km),
     notes: row.notes == null ? undefined : String(row.notes),
     createdBy: String(row.created_by),
+    createdByName: row.created_by_name == null ? undefined : String(row.created_by_name),
     createdAt: new Date(row.created_at).toISOString(),
   }));
 }
@@ -164,6 +187,8 @@ export function registerVehicleLifecycleRoutes(app: Express): void {
     let notes: string;
     let buyerName: string;
     let buyerDocument: string;
+    let buyerPhone: string | undefined;
+    let buyerEmail: string | undefined;
     try {
       saleDate = requiredDate(req.body?.saleDate, 'saleDate');
       reason = requiredText(req.body?.reason, 'reason');
@@ -173,6 +198,8 @@ export function registerVehicleLifecycleRoutes(app: Express): void {
       notes = requiredText(req.body?.notes, 'notes');
       buyerName = requiredText(req.body?.buyerName, 'buyerName');
       buyerDocument = requiredText(req.body?.buyerDocument, 'buyerDocument');
+      buyerPhone = optionalText(req.body?.buyerPhone);
+      buyerEmail = optionalText(req.body?.buyerEmail);
     } catch (error) {
       sendError(res, error);
       return;
@@ -214,10 +241,10 @@ export function registerVehicleLifecycleRoutes(app: Express): void {
         await raw.execute(sql`
           INSERT INTO vehicle_lifecycle_events (
             id, company_id, vehicle_id, action, effective_date, reason, disposal_type,
-            sale_value, buyer_name, buyer_document, final_km, notes, created_by, created_at
+            sale_value, buyer_name, buyer_document, buyer_phone, buyer_email, final_km, notes, created_by, created_at
           ) VALUES (
             ${lifecycleId}, ${principal.companyId}, ${existing.id}, ${action}, ${saleDate}, ${reason}, ${disposalType},
-            ${String(saleValue)}, ${buyerName}, ${buyerDocument}, ${finalKm}, ${notes}, ${principal.userId}, ${now}
+            ${String(saleValue)}, ${buyerName}, ${buyerDocument}, ${buyerPhone||null}, ${buyerEmail||null}, ${finalKm}, ${notes}, ${principal.userId}, ${now}
           )
         `);
 
@@ -225,13 +252,13 @@ export function registerVehicleLifecycleRoutes(app: Express): void {
           id: randomUUID(), companyId: principal.companyId, entityName: 'Vehicle', entityId: existing.id,
           action: AuditAction.UPDATE,
           previousState: JSON.stringify({ status: existing.status, currentKm: existing.currentKm }),
-          newState: JSON.stringify({ status: VehicleStatus.SOLD, currentKm: finalKm, saleDate, reason, disposalType, saleValue, buyerName, buyerDocument, notes, lifecycleEventId: lifecycleId }),
+          newState: JSON.stringify({ status: VehicleStatus.SOLD, currentKm: finalKm, saleDate, reason, disposalType, saleValue, buyerName, buyerDocument, buyerPhone, buyerEmail, notes, lifecycleEventId: lifecycleId }),
           userId: principal.userId, userName: principal.name, timestamp: now,
         });
 
         return {
           item: updated,
-          lifecycle: { id: lifecycleId, action, effectiveDate: saleDate, reason, disposalType, saleValue, buyerName, buyerDocument, finalKm, notes, createdAt: now },
+          lifecycle: { id: lifecycleId, action, effectiveDate: saleDate, reason, disposalType, saleValue, buyerName, buyerDocument, buyerPhone, buyerEmail, finalKm, notes, createdAt: now },
         };
       });
       res.status(201).json(result);
@@ -240,8 +267,81 @@ export function registerVehicleLifecycleRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/fleet/vehicles/:id/archive', async (req: Request, res: Response) => {
+  app.post('/api/fleet/vehicles/:id/restore', async (req: Request, res: Response) => {
     const principal = requireWritePrincipal(req, res);
+    if (!principal) return;
+
+    let restoreDate: string;
+    let reason: string;
+    try {
+      restoreDate = requiredDate(req.body?.restoreDate, 'restoreDate');
+      reason = requiredText(req.body?.reason, 'reason');
+    } catch (error) {
+      sendError(res, error);
+      return;
+    }
+
+    try {
+      const result = await UnitOfWork.run(principal.companyId, async (txContext) => {
+        const vehicleRepo = txContext.getVehicleRepo();
+        const existing = await vehicleRepo.findByIdForCompanyWithLock(principal.companyId, req.params.id);
+        if (!existing) throw new VehicleLifecycleNotFoundError();
+        const isEligibleToReturn = existing.status === VehicleStatus.SOLD || existing.status === VehicleStatus.ARCHIVED || existing.isArchived;
+        if (!isEligibleToReturn) {
+          throw new VehicleLifecycleConflictError('Only a sold or archived vehicle can return to stock');
+        }
+
+        const activeContract = await txContext.getContractRepo().findActiveByVehicle(principal.companyId, existing.id);
+        const hasBlockingMaintenance = await txContext.getWorkOrderRepo().hasBlockingWorkOrder(principal.companyId, existing.id, '');
+        const hasCurrentBinding = Boolean(activeContract || existing.currentContractId || existing.currentDriverId);
+        if (hasCurrentBinding || hasBlockingMaintenance) {
+          throw new VehicleLifecycleConflictError('Vehicle reentry blocked by current operational bindings');
+        }
+
+        const now = new Date().toISOString();
+        const updated = await vehicleRepo.updateForCompany(principal.companyId, existing.id, {
+          status: VehicleStatus.AVAILABLE,
+          isArchived: false,
+          updatedAt: now,
+        });
+        if (!updated) throw new VehicleLifecycleNotFoundError();
+
+        const lifecycleId = randomUUID();
+        const action: VehicleLifecycleAction = 'RESTORED';
+        const raw = txContext.getRawTransaction();
+        await raw.execute(sql`
+          INSERT INTO vehicle_lifecycle_events (
+            id, company_id, vehicle_id, action, effective_date, reason, created_by, created_at
+          ) VALUES (
+            ${lifecycleId}, ${principal.companyId}, ${existing.id}, ${action}, ${restoreDate}, ${reason}, ${principal.userId}, ${now}
+          )
+        `);
+
+        await txContext.getAuditLogRepo().create({
+          id: randomUUID(), companyId: principal.companyId, entityName: 'Vehicle', entityId: existing.id,
+          action: AuditAction.UPDATE,
+          previousState: JSON.stringify({ status: existing.status, isArchived: existing.isArchived }),
+          newState: JSON.stringify({
+            status: VehicleStatus.AVAILABLE,
+            isArchived: false,
+            restoreDate,
+            reason,
+            lifecycleEventId: lifecycleId,
+            restoredVehicleId: existing.id,
+          }),
+          userId: principal.userId, userName: principal.name, timestamp: now,
+        });
+
+        return { item: updated, lifecycle: { id: lifecycleId, action, effectiveDate: restoreDate, reason, createdAt: now } };
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post('/api/fleet/vehicles/:id/archive', async (req: Request, res: Response) => {
+    const principal = requireArchivePrincipal(req, res);
     if (!principal) return;
 
     let archiveDate: string;

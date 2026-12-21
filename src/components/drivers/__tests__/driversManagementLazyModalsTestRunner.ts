@@ -10,6 +10,7 @@ const cnhIntakeSource = readFileSync(new URL('../DriverCnhIntakeModal.tsx', impo
 const cnhCardSource = readFileSync(new URL('../DriverCnhDocumentCard.tsx', import.meta.url), 'utf8');
 const fileUploadSource = readFileSync(new URL('../../documents/FileUpload.tsx', import.meta.url), 'utf8');
 const attachmentListSource = readFileSync(new URL('../../documents/AttachmentList.tsx', import.meta.url), 'utf8');
+const entityGallerySource = readFileSync(new URL('../../documents/EntityFileGallery.tsx', import.meta.url), 'utf8');
 
 for (const modal of ['DriverFormModal', 'DriverDetailsModal', 'DriverCnhIntakeModal']) {
   assert.equal(
@@ -56,9 +57,22 @@ assert.match(formSource, /PROFILE_PHOTO_MIME_TYPES\.includes\(selected\.type\)/,
 assert.match(formSource, /selected\.size <= 0 \|\| selected\.size > PROFILE_PHOTO_MAX_BYTES/, 'new driver photo must use the canonical size policy');
 assert.match(formSource, /const clearProfilePhoto = \(\) => \{[\s\S]*setProfilePhoto\(null\)[\s\S]*profilePhotoInputRef\.current\.value = ''/, 'invalid or removed photo must clear state and native input');
 assert.doesNotMatch(formSource, /required[^\n]*profilePhoto|profilePhoto[^\n]*required/, 'photo must not become a driver creation prerequisite');
+assert.match(formSource, /4\. Saúde e Contato de Emergência/, 'complete driver intake must include health and emergency section');
+assert.match(formSource, /Contato de emergência é obrigatório/, 'driver intake must explain emergency contact requirement');
+assert.match(formSource, /driver-emergencyContactName/, 'complete driver intake must require emergency contact name');
+assert.match(formSource, /driver-emergencyContactRelationship/, 'complete driver intake must require emergency relationship');
+assert.match(formSource, /driver-emergencyContactPhone/, 'complete driver intake must require emergency phone');
+assert.match(formSource, /health: requiresCompleteProfile \? \{/, 'driver intake must submit health/emergency in the same authority request');
+const cnhCompletionBlock = formSource.match(/else if \(isCnhCompletion && cnhDriverId\) \{([\s\S]*?)await DriverClient\.update\(cnhDriverId, update\);/)?.[1] ?? '';
+assert.match(cnhCompletionBlock, /rg: input\.rg/, 'CNH completion must still submit complementary profile fields');
+assert.match(cnhCompletionBlock, /address: input\.address/, 'CNH completion must submit the completed address');
+assert.match(cnhCompletionBlock, /health: input\.health/, 'CNH completion must submit health/emergency data');
+assert.doesNotMatch(cnhCompletionBlock, /fullName:|cpf:|birthDate:|cnhNumber:|cnhCategory:|cnhExpiration:|cnhEar:/, 'CNH completion must not resend approved identity/document fields');
 
 const vehicleDocumentCatalog = [
-  ['CRLV', 'CRLV / Licenciamento'],
+  // PH-055: rotulo adotou as palavras do Marcos ("o documento de rodagem do carro").
+  // O VALOR 'CRLV' continua guardado, que e o que o dado depende; so o texto de tela mudou.
+  ['CRLV', 'CRLV (Documento de rodagem)'],
   ['CRV', 'CRV'],
   ['ATPV_E', 'ATPV-e'],
   ['IPVA', 'IPVA'],
@@ -90,22 +104,35 @@ assert.match(detailsSource, /<AttachmentList[\s\S]*entityType="Driver"[\s\S]*ent
 assert.match(attachmentListSource, /const latestDriverCnhId = protectLatestDriverCnh[\s\S]*documentType \|\| ''\)\.toUpperCase\(\) === 'CNH'/, 'attachment list must identify the latest available driver CNH');
 assert.match(attachmentListSource, /disabled=\{att\.id === latestDriverCnhId\}/, 'archive action must be disabled for the current CNH');
 assert.match(attachmentListSource, /CNH vigente: substitua pelo fluxo Nova CNH \/ Renovar CNH/, 'current CNH archive guard must explain the renewal flow');
+assert.match(detailsSource, /\| 'files'/, 'driver tab type must include the unified file gallery');
+assert.match(detailsSource, /id: 'files', label: 'Arquivos'/, 'driver details must expose the Arquivos tab');
+assert.match(detailsSource, /<EntityFileGallery entityType="Driver" entityId=\{driver\.id\} \/>/, 'driver file tab must bind the current driver to the shared gallery');
+assert.match(entityGallerySource, /protectLatestDriverCnh=\{entityType==='Driver'\}/, 'driver gallery must protect the current CNH');
+assert.match(entityGallerySource, /showProtectedDriverCnh=\{entityType==='Driver'\}/, 'driver gallery must keep the protected current CNH visible');
+assert.match(attachmentListSource, /showProtectedDriverCnh = false/, 'legacy attachment views must keep their previous CNH visibility behavior by default');
+
 assert.match(detailsSource, /Nova CNH \/ Renovar CNH/, 'driver details must expose the explicit CNH renewal action');
 assert.match(detailsSource, /onRenewCnh\(driver\.id\)/, 'CNH renewal action must keep the selected driver id');
 assert.match(source, /expectedDriverId=\{cnhRenewalDriverId \|\| undefined\}/, 'CNH intake must receive the selected renewal driver');
 assert.match(source, /onRenewCnh=\{handleOpenCnhRenewal\}/, 'driver details must be wired to the renewal intake');
 assert.match(source, /onRenewed=\{handleCnhRenewed\}/, 'successful renewal must refresh the selected driver details');
+assert.match(cnhIntakeSource, /materializeApprovedCnh\(intakeId, expectedDriverId\)[\s\S]*if \(isRenewal && onRenewed\)[\s\S]*onRenewed\(materialized\.driverId\)/, 'CNH renewal must refresh the parent immediately after the server confirms materialization');
+assert.match(source, /const handleCnhRenewed = \(driverId: string\) => \{[\s\S]*void loadData\(\);/, 'renewal callback must reload the authoritative driver list so CNH KPIs are recalculated immediately');
 
-assert.match(cnhCardSource, /setAttachments\(cnh\)/, 'CNH card must retain all available driver CNH attachments');
-assert.match(cnhCardSource, /const history = useMemo\(\(\) => attachments\.slice\(1, 2\)/, 'CNH card must expose only the immediately previous CNH in the profile');
-assert.match(cnhCardSource, /Última CNH anterior/, 'CNH card must label only the latest previous CNH');
-assert.match(cnhCardSource, /history\.map\(\(item\)/, 'CNH card must render the single immediately previous CNH');
-assert.match(cnhCardSource, /onClick=\{\(\) => openPreview\(item\)\}/, 'historical CNH must remain previewable through authenticated content');
-assert.match(cnhCardSource, /onClick=\{\(\) => downloadOriginal\(item\)\}/, 'historical CNH must remain downloadable through authenticated content');
-assert.match(cnhCardSource, /AttachmentClient\.archive\(target\.id\)/, 'previous CNH removal must use audited attachment archive authority');
-assert.match(cnhCardSource, />Excluir<\//, 'previous CNH must expose an explicit removal action');
+assert.match(cnhCardSource, /const current = items[\s\S]*documentType \|\| ''\)\.toUpperCase\(\) === 'CNH'/, 'CNH card must select only the current available CNH');
+assert.match(cnhCardSource, /CNH vigente/, 'CNH card must label only the current CNH');
+assert.doesNotMatch(cnhCardSource, /Última CNH anterior|history\.map|setAttachments\(cnh\)/, 'previous CNHs must not occupy the main driver profile');
+assert.match(detailsSource, /Ver arquivo \/ histórico/, 'driver documents must keep old attachments behind a collapsed history action');
+assert.match(detailsSource, /showDocumentArchive\s*&&/, 'driver attachment history must render only after explicit user expansion');
+assert.match(detailsSource, /currentOnly:\s*true/, 'driver document list must request only current document records for the main profile');
+assert.match(detailsSource, /includeArchived:\s*false/, 'driver document list must exclude archived records from the main profile');
+assert.doesNotMatch(cnhCardSource, /storageKey|companyId|x-autoerp-/, 'current CNH UI must not consume storage or tenant authority fields');
 
-assert.doesNotMatch(cnhCardSource, /storageKey|companyId|x-autoerp-/, 'CNH history UI must not consume storage or tenant authority fields');
+assert.match(detailsSource, /coreDriver\.currentVehicleId \|\| supplemental\.currentContract\?\.vehicleId/, 'driver vehicle tab must resolve a vehicle from a blocking contract before activation');
+assert.match(detailsSource, /Veículo vinculado ao contrato/, 'pre-active contract must be described as a contractual vehicle link, not an active rental');
+assert.match(detailsSource, /AWAITING_SIGNATURE: 'Aguardando assinatura'/, 'driver contract status must be translated for operational users');
+assert.match(detailsSource, /contract\.rentalAmount \|\| 0/, 'driver contract history must display the authoritative rental amount');
+assert.doesNotMatch(detailsSource, /contract\.recurringValue \|\| 0/, 'driver contract history must not use the legacy recurringValue field');
 
 assert.match(source, /Promise\.allSettled\(\[\s*DriverClient\.list\(\),\s*VehicleClient\.list\(\),?\s*\]\)/, 'driver list and optional vehicle enrichment must settle independently');
 assert.match(source, /if \(driversResult\.status === 'rejected'\)[\s\S]*setDrivers\(\[\]\)[\s\S]*return;/, 'driver authority failure must fail the primary list closed');
@@ -135,21 +162,13 @@ for (const term of [
   '539382',
   '081159',
   '999990000',
-  '58279323',
-  'Rua das Flores',
-  'flores',
-  'Centro',
-  'sao paulo',
-  '18077381',
-  '2003-05-27',
-  '27/05/2003',
-  '2031-09-10',
-  '10/09/2031',
 ]) {
-  assert.equal(matchesDriverSearch(searchableDriver, term), true, `driver expanded search must match: ${term}`);
+  assert.equal(matchesDriverSearch(searchableDriver, term), true, `driver quick search must match: ${term}`);
 }
-assert.equal(matchesDriverSearch(searchableDriver, '1999-01-01'), false, 'driver expanded search must reject unrelated dates');
-assert.match(source, /matchesDriverSearch\(driver, searchTerm\)/, 'DriversManagement must delegate free-text matching to the expanded driver search policy');
-assert.match(source, /RG, endereço, CEP ou data/, 'driver search placeholder must advertise the expanded searchable fields');
+for (const term of ['58279323', 'Rua das Flores', 'Centro', '18077381', '27/05/2003', '10/09/2031']) {
+  assert.equal(matchesDriverSearch(searchableDriver, term), false, `driver quick search must ignore advanced-profile fields: ${term}`);
+}
+assert.match(source, /matchesDriverSearch\(driver, searchTerm\)/, 'DriversManagement must delegate free-text matching to the quick driver search policy');
+assert.match(source, /Buscar por nome, CPF, CNH ou telefone/, 'driver search placeholder must advertise only operational quick-search fields');
 
 console.log('Deferred driver modals, profile photo, CNH history, document upload UX and driver list resilience regression: PASS');

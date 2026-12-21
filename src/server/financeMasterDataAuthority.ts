@@ -1,3 +1,4 @@
+import { DEFAULT_FINANCIAL_CATEGORIES, isFinancialDreGroup, isDreGroupCompatible, type FinancialDreGroup } from '../shared/utils/financialDreGroups';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { UnitOfWork } from '../db/uow';
@@ -45,6 +46,7 @@ export interface UpdatePaymentMethodInput {
 }
 
 export interface CreateFinancialCategoryInput {
+  dreGroup?: FinancialDreGroup;
   name: string;
   type: FinancialCategoryType;
   parentId?: string;
@@ -52,6 +54,7 @@ export interface CreateFinancialCategoryInput {
 }
 
 export interface UpdateFinancialCategoryInput {
+  dreGroup?: FinancialDreGroup | null;
   name?: string;
   type?: FinancialCategoryType;
   parentId?: string | null;
@@ -234,6 +237,7 @@ export class FinanceMasterDataAuthority {
     return UnitOfWork.run(actor.companyId, async (txContext: any) => {
       await FinancialAuthorizationService.authorize(actor.userId, actor.companyId, 'FINANCIAL_MASTER_DATA_MANAGE', txContext);
       const tx = txContext.getRawTransaction();
+      if (input.dreGroup != null && (!isFinancialDreGroup(input.dreGroup) || !isDreGroupCompatible(input.type, input.dreGroup))) throw new Error('Grupo DRE incompatível');
       await assertUniqueName(tx, financialCategories, actor.companyId, `category:${input.type}`, input.name);
       if (input.parentId) {
         const parent = await getCategory(tx, actor.companyId, input.parentId);
@@ -243,7 +247,7 @@ export class FinanceMasterDataAuthority {
       const now = new Date().toISOString();
       const rows = await tx.insert(financialCategories).values({
         id: randomUUID(), companyId: actor.companyId, name: input.name, type: input.type,
-        parentId: input.parentId || null, active: input.active ?? true, createdAt: now, updatedAt: now,
+        dreGroup: input.dreGroup || null, parentId: input.parentId || null, active: input.active ?? true, createdAt: now, updatedAt: now,
       }).returning();
       const item = rows[0];
       await audit(txContext, actor, 'FinancialCategory', item.id, AuditAction.CREATE, null, item);
@@ -261,6 +265,8 @@ export class FinanceMasterDataAuthority {
       const existing = existingRows[0];
       if (!existing) throw new Error('Categoria financeira não encontrada');
       const nextType = input.type || existing.type as FinancialCategoryType;
+      const nextGroup = input.dreGroup === undefined ? existing.dreGroup : input.dreGroup;
+      if (nextGroup != null && (!isFinancialDreGroup(nextGroup) || !isDreGroupCompatible(nextType, nextGroup))) throw new Error('Grupo DRE incompatível');
       const nextName = input.name || existing.name;
       await assertUniqueName(tx, financialCategories, actor.companyId, `category:${nextType}`, nextName, id);
       const nextParentId = input.parentId === undefined ? existing.parentId : input.parentId;
@@ -274,12 +280,79 @@ export class FinanceMasterDataAuthority {
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.type !== undefined ? { type: input.type } : {}),
         ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
+        ...(input.dreGroup !== undefined ? { dreGroup: input.dreGroup } : {}),
         ...(input.active !== undefined ? { active: input.active } : {}),
         updatedAt: new Date().toISOString(),
       }).where(and(eq(financialCategories.companyId, actor.companyId), eq(financialCategories.id, id))).returning();
       const item = rows[0];
       await audit(txContext, actor, 'FinancialCategory', id, AuditAction.UPDATE, existing, item);
       return item;
+    });
+  }
+
+  static async seedDefaultCategories(actor: FinanceMasterDataActor): Promise<{ created: number; skipped: number; total: number; categories: Array<{ id: string; name: string }> }> {
+    return UnitOfWork.run(actor.companyId, async (txContext: any) => {
+      await FinancialAuthorizationService.authorize(actor.userId, actor.companyId, 'FINANCIAL_MASTER_DATA_MANAGE', txContext);
+      const tx = txContext.getRawTransaction();
+
+      // 1. Advisory lock exclusivo por tenant para serializar execuções concorrentes (ex: duplo clique)
+      await lockLogicalName(tx, actor.companyId, 'category-seed', 'all');
+
+      const existingRows = await tx.select({
+        id: financialCategories.id,
+        name: financialCategories.name,
+        type: financialCategories.type,
+      }).from(financialCategories)
+        .where(eq(financialCategories.companyId, actor.companyId));
+
+      const existingNames = new Set(existingRows.map((r: any) => String(r.name || '').trim().toLowerCase()));
+
+      let createdCount = 0;
+      let skippedCount = 0;
+      const allResultCategories = [...existingRows];
+
+      for (const item of DEFAULT_FINANCIAL_CATEGORIES) {
+        const normalized = item.name.trim().toLowerCase();
+        if (existingNames.has(normalized)) {
+          skippedCount++;
+          continue;
+        }
+
+        // 2. Trava lógica no nome da categoria herdando assertUniqueName e advisory lock
+        await assertUniqueName(tx, financialCategories, actor.companyId, `category:${item.type}`, item.name);
+
+        const now = new Date().toISOString();
+        const id = randomUUID();
+        // 3. Inserção protegida por onConflictDoNothing (ancorado no índice único físico uq_financial_categories_company_lower_name_type)
+        const rows = await tx.insert(financialCategories).values({
+          id,
+          companyId: actor.companyId,
+          name: item.name,
+          type: item.type,
+          dreGroup: item.dreGroup || null,
+          parentId: null,
+          active: true,
+          createdAt: now,
+          updatedAt: now,
+        }).onConflictDoNothing().returning();
+
+        if (rows.length > 0) {
+          const createdItem = rows[0];
+          existingNames.add(normalized);
+          allResultCategories.push({ id: createdItem.id, name: createdItem.name });
+          createdCount++;
+          await audit(txContext, actor, 'FinancialCategory', createdItem.id, AuditAction.CREATE, null, createdItem);
+        } else {
+          skippedCount++;
+        }
+      }
+
+      return {
+        created: createdCount,
+        skipped: skippedCount,
+        total: allResultCategories.length,
+        categories: allResultCategories,
+      };
     });
   }
 }

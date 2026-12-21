@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { VehicleStatus } from '../../../types/enums';
 import {
+  VEHICLE_STATUS_FILTERS,
+  vehicleMatchesStatusFilter,
+} from '../../../components/fleet/vehicleStatusPresentation';
+import {
   canManuallyTransitionVehicleStatus,
   manuallyAllowedVehicleStatuses,
   vehicleStatusLabel,
@@ -32,6 +36,18 @@ assert.equal(
 
 const maintenanceLockedTargets = manuallyAllowedVehicleStatuses(VehicleStatus.MAINTENANCE, { hasBlockingMaintenance: true });
 assert.equal(maintenanceLockedTargets.length, 0);
+
+const visibleMaintenanceFilters = VEHICLE_STATUS_FILTERS.filter(
+  ({ id }) => id === VehicleStatus.WAITING_MAINTENANCE || id === VehicleStatus.MAINTENANCE,
+);
+assert.deepEqual(
+  visibleMaintenanceFilters.map(({ id }) => id),
+  [VehicleStatus.MAINTENANCE],
+  'fleet UI must expose only one maintenance filter option',
+);
+assert.equal(vehicleMatchesStatusFilter(VehicleStatus.WAITING_MAINTENANCE, VehicleStatus.MAINTENANCE), true);
+assert.equal(vehicleMatchesStatusFilter(VehicleStatus.MAINTENANCE, VehicleStatus.MAINTENANCE), true);
+assert.equal(vehicleMatchesStatusFilter(VehicleStatus.AVAILABLE, VehicleStatus.MAINTENANCE), false);
 
 assert.equal(canManuallyTransitionVehicleStatus(VehicleStatus.AVAILABLE, VehicleStatus.SOLD), true);
 assert.equal(canManuallyTransitionVehicleStatus(VehicleStatus.DAMAGED, VehicleStatus.SOLD), true);
@@ -71,6 +87,17 @@ const archiveModal = readFileSync(new URL('../../../components/fleet/VehicleArch
 const archivedHistoryModal = readFileSync(new URL('../../../components/fleet/ArchivedVehicleHistoryModal.tsx', import.meta.url), 'utf8');
 const lifecycleMigration = readFileSync(new URL('../../../../drizzle/0053_vehicle_lifecycle_events.sql', import.meta.url), 'utf8');
 
+assert.match(
+  fleetManagement,
+  /vehicleMatchesStatusFilter\(v\.status, statusFilter\)/,
+  'fleet status filter must use the compatibility matcher',
+);
+assert.match(
+  fleetManagement,
+  /vehicleMatchesStatusFilter\(v\.status, VehicleStatus\.MAINTENANCE\)/,
+  'maintenance summary must include waiting and active maintenance',
+);
+
 assert.match(lifecycleRoute, /app\.post\('\/api\/fleet\/vehicles\/:id\/sale'/, 'sale must use a dedicated server route');
 assert.match(lifecycleRoute, /findByIdForCompanyWithLock/, 'sale must lock the authoritative vehicle row');
 assert.match(lifecycleRoute, /findActiveByVehicle/, 'sale must derive active contract server-side');
@@ -79,9 +106,14 @@ assert.match(lifecycleRoute, /finalKm < existing\.currentKm/, 'sale must reject 
 assert.match(lifecycleRoute, /status: VehicleStatus\.SOLD/, 'sale must persist canonical SOLD status');
 assert.match(lifecycleRoute, /INSERT INTO vehicle_lifecycle_events/, 'sale metadata must be durable');
 assert.match(lifecycleRoute, /getAuditLogRepo\(\)\.create/, 'sale must be auditable');
+// PH-138: esta invariante casava a REDACAO da mensagem ('dedicated vehicle
+// lifecycle action'), que foi traduzida para portugues pelo card. Nenhuma
+// guarda saiu do codigo. Reapontada para a guarda em si — a condicao dos dois
+// status terminais devolvendo 400 — que e o que ela quer proteger, sem prender
+// o texto que o usuario le (CLAUDE.md 3.2-b).
 assert.match(
   vehicleRoutes,
-  /status === VehicleStatus\.SOLD \|\| status === VehicleStatus\.ARCHIVED[\s\S]*dedicated vehicle lifecycle action/,
+  /status === VehicleStatus\.SOLD \|\| status === VehicleStatus\.ARCHIVED\)[\s\S]{0,60}res\.status\(400\)/,
   'generic status mutation must not bypass terminal lifecycle metadata',
 );
 assert.match(vehicleClient, /static async markSold\(/, 'authorized client must expose the dedicated sale action');
@@ -122,7 +154,12 @@ assert.match(archivedHistoryModal, /AttachmentList/, 'archived history must reta
 assert.doesNotMatch(archivedHistoryModal, /FileUpload|VehicleCrlvImportPanel|recordKm|markSold|archive\(/, 'archived history must not expose mutation controls');
 assert.match(vehicleRoutes, /app\.get\('\/api\/fleet\/vehicles\/:id'[\s\S]*if \(!item\) throw new VehicleNotFoundError/, 'archived vehicle detail must remain readable');
 assert.match(vehicleRoutes, /app\.get\('\/api\/fleet\/vehicles\/:id\/km-records'[\s\S]*if \(!vehicle\) throw new VehicleNotFoundError/, 'archived KM history must remain readable');
-assert.match(vehicleRoutes, /app\.post\('\/api\/fleet\/vehicles\/:id\/km-records'[\s\S]*vehicle\.isArchived/, 'archived vehicles must remain immutable for new KM writes');
+assert.match(vehicleRoutes, /app\.post\('\/api\/fleet\/vehicles\/:id\/km-records'[\s\S]*recordVehicleKm\(/, 'KM writes must delegate terminal protection to the central authority');
+assert.match(
+  readFileSync(new URL('../../../server/vehicleKmAuthority.ts', import.meta.url), 'utf8'),
+  /before\.isArchived \|\| \[VehicleStatus\.SOLD, VehicleStatus\.ARCHIVED\]\.includes\(before\.status\)/,
+  'archived and sold vehicles must remain immutable for new KM writes',
+);
 
 assert.match(lifecycleMigration, /FORCE ROW LEVEL SECURITY/, 'lifecycle persistence must enforce tenant RLS');
 assert.match(lifecycleMigration, /vehicle_lifecycle_events_tenant_policy/, 'lifecycle persistence must define tenant policy');
