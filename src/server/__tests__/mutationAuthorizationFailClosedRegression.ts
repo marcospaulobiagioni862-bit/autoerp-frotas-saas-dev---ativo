@@ -138,6 +138,17 @@ async function run(): Promise<void> {
     assert.notEqual(res.status, 401, 'form-token com EDIT_DRIVER não deve retornar 401');
     assert.notEqual(res.status, 403, 'form-token com EDIT_DRIVER não deve retornar 403');
 
+    // 1.5 Como OPERATIONAL -> guarda libera (ALLOWED_TOKEN_ROLES inclui OPERATIONAL para envio de link WhatsApp ao motorista)
+    res = await silent(() =>
+      fetch(`${base}/api/drivers/drv-123/form-token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-test-actor': 'operational' },
+        body: JSON.stringify({}),
+      })
+    );
+    assert.notEqual(res.status, 401, 'form-token como OPERATIONAL não deve retornar 401');
+    assert.notEqual(res.status, 403, 'form-token como OPERATIONAL não deve retornar 403');
+
     // =========================================================================
     // 2. Conciliação Bancária (bankReconciliationRoutes)
     // =========================================================================
