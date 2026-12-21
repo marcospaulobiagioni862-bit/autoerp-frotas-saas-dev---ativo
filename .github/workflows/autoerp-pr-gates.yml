@@ -899,7 +899,18 @@ jobs:
             // Exigi-lo passou a ser exigir a volta de uma secao que foi deliberadamente
             // tirada. O que prova 'a navegacao confiavel foi entregue' agora sao as tres
             // secoes do menu unificado.
-            ['INÍCIO', 'trusted production navigation (start section)'],
+            // O cabecalho 'INÍCIO' foi removido pelo AUTOERP-97 por ser redundante com
+            // o item logo abaixo, e navigationMenuParityRegression.ts proibe a volta dele.
+            // Exigir a string aqui criava um impasse: as duas travas nao podiam passar
+            // juntas, o CI ficou vermelho de 19/12 a 21/12 e o Render, que so implanta
+            // com CI verde, congelou o ambiente do Marcos por dois dias. O que prova a
+            // secao inicial agora e o rotulo do item dela.
+            // Marcador e o ITEM minificado da secao inicial, nao o rotulo solto:
+            // 'Início' sozinho tambem aparece em cabecalho de pagina, em 'Início / Fim'
+            // e em 'Início da locacao', entao exigi-lo passaria mesmo sem navegacao
+            // nenhuma -- invariante decorativa, do tipo que o CLAUDE.md 3.5 reprova.
+            // Medido: com o item renomeado, este marcador falha; com ele presente, passa.
+            ['id:"dashboard",label:"Início"', 'trusted production navigation (start item)'],
             ['OPERAÇÃO', 'trusted production navigation (operations section)'],
             ['FINANCEIRO', 'trusted production navigation (finance section)'],
             ['Este recurso está temporariamente indisponível', 'fail-closed experimental cockpit boundary'],

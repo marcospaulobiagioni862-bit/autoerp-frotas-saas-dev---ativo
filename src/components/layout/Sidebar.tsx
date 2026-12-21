@@ -103,14 +103,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
  const categories = [
  {
- // AUTOERP-97 esvaziou este titulo por ser redundante com o item 'Inicio', e
- // com isso derrubou a trava de CI 'Production bundle authority guard', que
- // exige a string 'INICIO' (acentuada) no bundle de producao. O CI ficou
- // vermelho de 19/12 a 21/12 e o Render, que so implanta com CI verde, parou
- // de implantar -- oito commits ficaram fora do ar. Restaurado aqui para
- // destravar. Se o cabecalho tiver mesmo de sair, a invariante precisa ser
- // repontada no MESMO commit (CLAUDE.md 3.2-b).
- title: 'INÍCIO',
+ // Sem cabecalho textual: seria redundante com o item 'Inicio' logo abaixo
+ // (AUTOERP-97), e navigationMenuParityRegression.ts proibe o titulo voltar.
+ // A presenca desta secao no bundle de producao e provada pelo marcador
+ // 'Inicio' do item, nao por este titulo -- ver autoerp-pr-gates.yml.
+ title: '',
  items: [
  { id: 'dashboard' as NavigationTab, label: 'Início', icon: LayoutDashboard, badge: null },
  ],
