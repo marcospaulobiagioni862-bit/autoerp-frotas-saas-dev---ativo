@@ -5,7 +5,6 @@ import { createAttachmentStorageFromEnvironment } from './r2AttachmentStorage';
 import { runAttachmentStorageDurabilityProbe } from './attachmentStorageDurabilityProbe';
 import { inspectDocumentAiRuntimeMode } from './documentAiObservability';
 import { registerContractSimpleSignRoutes } from './contractSimpleSignRoutes';
-import { registerContractFinanceReconcileRoutes } from './contractFinanceReconcileRoutes';
 
 type OperationalState = 'OK' | 'DEGRADED';
 
@@ -38,7 +37,6 @@ function resolveBuildIdentity(env: NodeJS.ProcessEnv): BuildIdentity {
 
 export function registerOpsHealthRoutes(app: Express): void {
   registerContractSimpleSignRoutes(app);
-  registerContractFinanceReconcileRoutes(app);
 
   const attachmentStorage = createAttachmentStorageFromEnvironment(process.env);
   void runAttachmentStorageDurabilityProbe(attachmentStorage)

@@ -793,6 +793,9 @@ jobs:
       - name: API client contract regression
         run: npm run test:api-clients
 
+      - name: Contract close atomic regression
+        run: npm run test:contract-close-atomic
+
       - name: Lazy module recovery invariants
         shell: bash
         run: |

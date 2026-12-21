@@ -70,7 +70,6 @@ assert.equal(
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const financeAuthority = readFileSync(`${root}src/server/contractFinanceAuthority.ts`, 'utf8');
-const reconcileRoutes = readFileSync(`${root}src/server/contractFinanceReconcileRoutes.ts`, 'utf8');
 const contractClient = readFileSync(`${root}src/api/contractClient.ts`, 'utf8');
 const depositClient = readFileSync(`${root}src/api/financeDepositClient.ts`, 'utf8');
 
@@ -84,8 +83,6 @@ assert.match(financeAuthority, /contract\.franchiseKm/);
 assert.match(financeAuthority, /contract\.excessKmRate/);
 assert.match(financeAuthority, /`\$\{contract\.id\}:deposit`/);
 assert.match(financeAuthority, /originId:`\$\{contract\.id\}:close`/);
-assert.match(reconcileRoutes, /ContractStatus\.CLOSED/);
-assert.match(reconcileRoutes, /findByContractId\(contract\.id\)/);
 assert.match(contractRoutes, /ensureContractCloseReceivables/);
 assert.match(contractRoutes, /Odometer reading required for contract close/);
 assert.match(conflictResponse, /Encerramento bloqueado: é obrigatório registrar a leitura do odômetro/);

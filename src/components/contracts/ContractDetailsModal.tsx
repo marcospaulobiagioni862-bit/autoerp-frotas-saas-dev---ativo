@@ -331,9 +331,11 @@ export const ContractDetailsModal: React.FC<ContractDetailsModalProps> = ({ isOp
  <Button size="sm" variant="outline" onClick={sendWhatsApp} className="text-success-text border-success-border hover:bg-success-bg dark:hover:bg-success-bg">
  <MessageSquare className="w-4 h-4 mr-1" /> Enviar WhatsApp (wa.me)
  </Button>
+ {contract.status === ContractStatus.ACTIVE && (contract.franchiseKm || 0) > 0 && (contract.excessKmRate || 0) > 0 && (
  <Button size="sm" variant="outline" onClick={requestKmWhatsApp} className="text-success-text border-success-border hover:bg-success-bg dark:hover:bg-success-bg">
  <Gauge className="w-4 h-4 mr-1" /> Pedir KM (wa.me)
  </Button>
+ )}
  <Button size="sm" variant="outline" id="btn-open-doc-center-contract" onClick={() => setDocCenterOpen(true)}>
  <FolderOpen className="w-4 h-4 mr-1" /> Central de Documentos
  </Button>
