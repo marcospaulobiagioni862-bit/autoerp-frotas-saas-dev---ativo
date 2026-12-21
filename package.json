@@ -146,7 +146,8 @@
     "db:generate": "drizzle-kit generate",
     "db:seed:v2-demo": "tsx src/db/runV2DemoSeed.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:date-input-shortcuts": "tsx src/components/ui/__tests__/dateInputShortcutsTestRunner.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.5",

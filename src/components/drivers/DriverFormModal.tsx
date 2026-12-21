@@ -5,7 +5,7 @@ import { lookupCepAddress } from '../../utils/cepLookup';
 import { formatPhone, formatCep, cleanPhoneDigits, cleanCepDigits } from '../../shared/utils/phoneAndZipCode';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { User, CreditCard, MapPin, FileText, AlertCircle, Camera, Trash2, CheckCircle2, Plus } from 'lucide-react';
-import { ModalContainer, Input, Select, Button } from '../ui';
+import { ModalContainer, Input, Select, Button, DateInput } from '../ui';
 import { DriverClient, type DriverCreateInput, type DriverUpdateInput } from '../../api/driverClient';
 import { AttachmentClient } from '../../api/attachmentClient';
 import { DriverHealthClient } from '../../api/driverHealthClient';
@@ -470,7 +470,7 @@ export const DriverFormModal: React.FC<DriverFormModalProps> = ({ isOpen, onClos
  <div className="space-y-4"><div className="flex items-center gap-2 pb-2 border-b border-graphite-200 dark:border-graphite-800"><CreditCard className="w-4 h-4 text-success-icon " /><h3 className="text-sm font-semibold text-graphite-800 dark:text-graphite-200">2. Carteira Nacional de Habilitação (CNH)</h3></div>{driverToEdit && <DriverCnhPrefillButton driverId={driverToEdit.id} onApply={applyApprovedCnhDraft} />}<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
  <Input id="driver-cnhNumber" label="Número do Registro CNH" value={cnhNumber} onChange={(e) => { setCnhNumber(e.target.value); clearFieldError('cnhNumber'); }} required error={fieldErrors.cnhNumber} helperText="Pontuação é ignorada; serão usados apenas os números." />
  <Select id="driver-cnhCategory" label="Categoria" value={cnhCategory} onChange={(e) => { setCnhCategory(e.target.value); clearFieldError('cnhCategory'); }} required error={fieldErrors.cnhCategory}><option value="">Selecione</option><option value="A">A (Moto)</option><option value="B">B (Carro)</option><option value="AB">AB (Carro e Moto)</option><option value="C">C (Caminhão)</option><option value="D">D (Ônibus/Vans)</option><option value="AD">A/D (Moto + Ônibus/Vans)</option><option value="E">E (Articulados)</option></Select>
- <Input id="driver-cnhExpiration" label="Validade da CNH" type="date" value={cnhExpiration} onChange={(e) => { setCnhExpiration(e.target.value); clearFieldError('cnhExpiration'); }} required error={fieldErrors.cnhExpiration} />
+ <DateInput id="driver-cnhExpiration" label="Validade da CNH" value={cnhExpiration} onValueChange={(isoDate) => { setCnhExpiration(isoDate); clearFieldError('cnhExpiration'); }} required error={fieldErrors.cnhExpiration} shortcutsInMonths={[12, 60, 120]} />
  <Select id="driver-cnhEar" label="Atividade remunerada (EAR)" value={cnhEar} onChange={(e) => { setCnhEar(e.target.value as EarValue); clearFieldError('cnhEar'); }} required={requiresCompleteProfile} error={fieldErrors.cnhEar}><option value="">Selecione</option><option value="YES">Sim</option><option value="NO">Não</option></Select>
  {driverToEdit && <Select label="Status Operacional" value={status} onChange={(e) => setStatus(e.target.value as DriverStatus)}><option value={DriverStatus.ACTIVE}>Ativo</option><option value={DriverStatus.INACTIVE}>Inativo</option><option value={DriverStatus.PENDING_DOCS}>Pendente de Docs</option><option value={DriverStatus.BLOCKED}>Bloqueado</option></Select>}
  </div>{!cnhEar && isCnhCompletion && <p className="text-xs text-warning-text ">A leitura da CNH não confirmou EAR. Selecione Sim ou Não para concluir o cadastro.</p>}</div>

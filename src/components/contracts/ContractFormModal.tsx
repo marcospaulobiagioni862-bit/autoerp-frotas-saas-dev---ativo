@@ -2,7 +2,7 @@ import { messageForUser } from '../../api/apiErrorPresentation';
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import React, { useEffect, useState, useRef } from 'react';
 import { AlertCircle, FileText, Save, X } from 'lucide-react';
-import { Button, Input, ModalContainer, CurrencyInput } from '../ui';
+import { Button, Input, ModalContainer, CurrencyInput, DateInput } from '../ui';
 import { numberToCurrencyDraft, parseCurrencyDraft } from '../../shared/utils/currency';
 import { ContractClient } from '../../api/contractClient';
 import { AttachmentClient } from '../../api/attachmentClient';
@@ -359,7 +359,7 @@ export const ContractFormModal: React.FC<ContractFormModalProps> = ({ isOpen, on
  </select>
  {noDriversForNewContract && <span role="status" className="block text-[11px] font-normal text-warning-text ">Todos os motoristas ativos possuem vínculo contratual vigente ou estão indisponíveis.</span>}
  </Field>
- <Field label="Data final"><Input type="date" value={form.endDate} error={fieldErrors.endDate} onChange={(e) => set('endDate', e.target.value)} /></Field>
+ <Field label="Data final"><DateInput value={form.endDate} error={fieldErrors.endDate} baseDate={form.startDate} shortcutsInMonths={[6, 12, 24]} onValueChange={(isoDate) => set('endDate', isoDate)} /></Field>
  <Field label="Aluguel *" error={fieldErrors.rentalAmount}><CurrencyInput value={form.rentalAmount} onChange={(e) => set('rentalAmount', e.target.value)} placeholder="0,00" /></Field>
  <Field label="Periodicidade *" error={fieldErrors.billingPeriodicity}><select value={form.billingPeriodicity} onChange={(e) => setBillingPeriodicity(e.target.value)} className={`control ${fieldErrors.billingPeriodicity?'border-error-border':''}`}><option value="">Selecione</option>{Object.values(RecurringFrequency).map((v) => <option key={v} value={v}>{v === RecurringFrequency.WEEKLY ? 'Semanal' : v === RecurringFrequency.MONTHLY ? 'Mensal' : v === RecurringFrequency.QUARTERLY ? 'Trimestral' : v === RecurringFrequency.SEMI_ANNUAL ? 'Semestral' : 'Anual'}</option>)}</select></Field>
  {form.billingPeriodicity === RecurringFrequency.WEEKLY && <Field label="Dia semanal *" error={fieldErrors.billingDueDayOfWeek}><select value={form.billingDueDayOfWeek} onChange={(e) => set('billingDueDayOfWeek', e.target.value)} className={`control ${fieldErrors.billingDueDayOfWeek?'border-error-border':''}`}><option value="">Selecione</option><option value="1">Segunda-feira</option><option value="2">Terça-feira</option><option value="3">Quarta-feira</option><option value="4">Quinta-feira</option><option value="5">Sexta-feira</option><option value="6">Sábado</option><option value="7">Domingo</option></select></Field>}

@@ -33,6 +33,7 @@ import {
  Button,
  Card,
  ConfirmDialog,
+ DateInput,
  Input,
  ModalContainer,
  Select,
@@ -1101,7 +1102,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  <option value="Documento Complementar">Documento Complementar</option>
  </Select>
  <Input label="Número do Documento" value={docNumber} onChange={(event) => setDocNumber(event.target.value)} />
- <Input label="Data de Validade" type="date" value={docExpDate} onChange={(event) => setDocExpDate(event.target.value)} />
+ <DateInput label="Data de Validade" value={docExpDate} onValueChange={(isoDate) => setDocExpDate(isoDate)} shortcutsInMonths={[12, 24, 60]} />
  <FileUpload entityType="Driver" entityId={driver?.id || ''} documentType={docType} onUploadComplete={(attachment) => setDocAttachmentId(attachment.id)} />
  {docAttachmentId && <p className="text-xs text-success-icon">Arquivo enviado e vinculado ao servidor.</p>}
  <Input label="Observações" value={docNotes} onChange={(event) => setDocNotes(event.target.value)} />
