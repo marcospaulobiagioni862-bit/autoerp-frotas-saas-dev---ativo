@@ -2,6 +2,7 @@ import express, { type Request, type Response as ExpressResponse, type NextFunct
 import { createServer } from 'node:http';
 import { registerVehicleRoutes } from '../vehicleRoutes';
 import type { AuthenticatedPrincipal } from '../auth';
+import { getDefaultPermissionsForRole } from '../rolePresets';
 import { VEHICLE_CATEGORIES } from '../../types/enums';
 
 const companyId = 'fleet-category-pickup-company';
@@ -32,7 +33,7 @@ export class VehicleCategoryAuthorityIntegrationRunner {
           userId: `${requestCompanyId}-user`,
           name: `${role} Vehicle Category Integration User`,
           role,
-          permissions: [],
+          permissions: getDefaultPermissionsForRole(role),
         };
       }
       next();
@@ -134,6 +135,16 @@ export class VehicleCategoryAuthorityIntegrationRunner {
       assert(response.status === 201, `KM batch fixture create expected 201, got ${response.status}`);
       const batchVehicle = (await json(response)).item;
 
+      response = await request(`/api/fleet/vehicles/${encodeURIComponent(created.id)}/km-records`, {
+        method: 'POST',
+        body: JSON.stringify({ kmValue: 100, readingType: 'PERIODIC', notes: 'Conferência sem avanço' }),
+      });
+      assert(response.status === 201, `equal KM single confirmation expected 201, got ${response.status}`);
+      response = await request(`/api/fleet/vehicles/${encodeURIComponent(created.id)}/km-records`);
+      assert(response.status === 200, `KM history expected 200, got ${response.status}`);
+      const initialHistory = (await json(response)).items;
+      assert(Array.isArray(initialHistory) && initialHistory.length === 2, 'history must preserve initial reading and equal confirmation');
+
       response = await request(`/api/fleet/vehicles/${encodeURIComponent(created.id)}`, {
         method: 'PATCH',
         body: JSON.stringify({ brand: 'Ram' }),
@@ -172,13 +183,28 @@ export class VehicleCategoryAuthorityIntegrationRunner {
         body: JSON.stringify({
           entries: [
             { vehicleId: created.id, kmValue: 200, notes: 'Leitura semanal' },
+            { vehicleId: batchVehicle.id, kmValue: 150, notes: 'Conferência sem avanço' },
+          ],
+        }),
+      });
+      assert(response.status === 201, `equal KM batch expected 201, got ${response.status}`);
+      response = await request(`/api/fleet/vehicles/${encodeURIComponent(created.id)}`);
+      assert((await json(response)).item.currentKm === 200, 'mixed batch must advance the first vehicle');
+      response = await request(`/api/fleet/vehicles/${encodeURIComponent(batchVehicle.id)}`);
+      assert((await json(response)).item.currentKm === 150, 'equal KM batch mutated the equal-KM vehicle');
+
+      response = await request('/api/fleet/vehicles/km-records/batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          entries: [
+            { vehicleId: created.id, kmValue: 200, notes: 'Leitura semanal' },
             { vehicleId: batchVehicle.id, kmValue: 140, notes: 'Leitura inválida' },
           ],
         }),
       });
       assert(response.status === 400, `regressive KM batch expected 400, got ${response.status}`);
       response = await request(`/api/fleet/vehicles/${encodeURIComponent(created.id)}`);
-      assert((await json(response)).item.currentKm === 100, 'invalid KM batch partially updated the first vehicle');
+      assert((await json(response)).item.currentKm === 200, 'invalid KM batch must preserve previously committed KM');
       response = await request(`/api/fleet/vehicles/${encodeURIComponent(batchVehicle.id)}`);
       assert((await json(response)).item.currentKm === 150, 'invalid KM batch mutated the regressive vehicle');
 
@@ -203,6 +229,8 @@ export class VehicleCategoryAuthorityIntegrationRunner {
     }
   }
 }
+
+export const runVehicleCategoryIntegration = () => VehicleCategoryAuthorityIntegrationRunner.runAllTests();
 
 if (process.argv[1]?.includes('vehicleCategoryAuthorityIntegration')) {
   VehicleCategoryAuthorityIntegrationRunner.runAllTests()

@@ -1,19 +1,18 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { AccountReceivable, Contract } from '../types/entities';
 import { ContractStatus, ObligationStatus, RecurringFrequency } from '../types/enums';
+import { runIdempotentMutation } from './idempotentMutation';
+import { asApiRecord, normalizeNumericFields } from './apiPayloadNormalization';
+import { cachedRead, invalidateCache } from './requestCache';
 
 export class ContractApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'ContractApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
-type JsonRecord = Record<string, unknown>;
-
-function asRecord(value: unknown): JsonRecord {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Contract payload');
-  return value as JsonRecord;
-}
 
 const CONTRACT_STATUSES = new Set(Object.values(ContractStatus));
 const PERIODICITIES = new Set(Object.values(RecurringFrequency));
@@ -24,7 +23,7 @@ function isOptionalIntegerInRange(value: unknown, min: number, max: number): boo
 }
 
 function validateContract(value: unknown): Contract {
-  const item = asRecord(value);
+  const item = normalizeNumericFields(asApiRecord(value, 'Contract'), ['rentalAmount', 'securityDepositAmount', 'franchiseKm', 'excessKmRate']);
   if (
     typeof item.id !== 'string' ||
     typeof item.companyId !== 'string' ||
@@ -42,6 +41,7 @@ function validateContract(value: unknown): Contract {
     typeof item.franchiseKm !== 'number' || !Number.isFinite(item.franchiseKm) ||
     typeof item.excessKmRate !== 'number' || !Number.isFinite(item.excessKmRate) ||
     typeof item.signatureRequired !== 'boolean' ||
+    (item.hasSignedEvidence !== undefined && typeof item.hasSignedEvidence !== 'boolean') ||
     typeof item.isArchived !== 'boolean' ||
     typeof item.createdAt !== 'string' ||
     typeof item.updatedAt !== 'string'
@@ -54,7 +54,7 @@ function validateContract(value: unknown): Contract {
 }
 
 function validateReceivable(value: unknown): AccountReceivable {
-  const item = asRecord(value);
+  const item = normalizeNumericFields(asApiRecord(value, 'Contract receivable'), ['originalAmount', 'discountAmount', 'fineAmount', 'interestAmount', 'updatedAmount', 'paidAmount', 'balanceAmount']);
   if (
     typeof item.id !== 'string' ||
     typeof item.companyId !== 'string' ||
@@ -72,16 +72,26 @@ function validateReceivable(value: unknown): AccountReceivable {
 
 async function apiError(response: Response): Promise<ContractApiError> {
   let message = `Contract request failed (${response.status})`;
+  let exibivel = false;
   try {
-    const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') message = payload.error;
+    const payload = asApiRecord(await response.json(), 'Contract');
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve status and fail closed when the response body is malformed.
   }
-  return new ContractApiError(response.status, message);
+  return new ContractApiError(response.status, message, exibivel);
+}
+
+export interface ContractShareLinkResult {
+  token: string;
+  publicPdfUrl: string;
+  whatsappUrl: string;
+  phone: string;
+  message: string;
 }
 
 export interface ContractCreateInput {
+  status?: ContractStatus;
   contractNumber?: string;
   driverId: string;
   vehicleId: string;
@@ -104,16 +114,18 @@ export type ContractUpdateInput = Partial<ContractCreateInput>;
 async function requestItem(url: string, init?: RequestInit): Promise<Contract> {
   const response = await fetch(url, { credentials: 'include', ...init });
   if (!response.ok) throw await apiError(response);
-  return validateContract(asRecord(await response.json()).item);
+  return validateContract(asApiRecord(await response.json(), 'Contract').item);
 }
 
 export class ContractClient {
   static async list(): Promise<Contract[]> {
-    const response = await fetch('/api/contracts', { credentials: 'include' });
-    if (!response.ok) throw await apiError(response);
-    const payload = asRecord(await response.json());
-    if (!Array.isArray(payload.items)) throw new Error('Invalid Contract list payload');
-    return payload.items.map(validateContract);
+    return cachedRead('contracts:list', async () => {
+        const response = await fetch('/api/contracts', { credentials: 'include' });
+        if (!response.ok) throw await apiError(response);
+        const payload = asApiRecord(await response.json(), 'Contract');
+        if (!Array.isArray(payload.items)) throw new Error('Invalid Contract list payload');
+        return payload.items.map(validateContract);
+    });
   }
 
   static async get(id: string): Promise<Contract> {
@@ -121,14 +133,18 @@ export class ContractClient {
   }
 
   static async create(input: ContractCreateInput): Promise<Contract> {
-    return requestItem('/api/contracts', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
+    invalidateCache('contracts');
+    return runIdempotentMutation(`contract:create:${JSON.stringify(input)}`, (token) =>
+      requestItem('/api/contracts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-idempotency-key': token },
+        body: JSON.stringify(input),
+      })
+    );
   }
 
   static async update(id: string, input: ContractUpdateInput): Promise<Contract> {
+    invalidateCache('contracts');
     return requestItem(`/api/contracts/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
@@ -137,6 +153,7 @@ export class ContractClient {
   }
 
   static async activate(id: string, categoryId: string): Promise<{ item: Contract; receivables: AccountReceivable[] }> {
+    invalidateCache('contracts');
     const response = await fetch(`/api/contracts/${encodeURIComponent(id)}/activate`, {
       method: 'POST',
       credentials: 'include',
@@ -144,24 +161,27 @@ export class ContractClient {
       body: JSON.stringify({ categoryId }),
     });
     if (!response.ok) throw await apiError(response);
-    const payload = asRecord(await response.json());
+    const payload = asApiRecord(await response.json(), 'Contract');
     if (!Array.isArray(payload.receivables)) throw new Error('Invalid Contract activation payload');
     return { item: validateContract(payload.item), receivables: payload.receivables.map(validateReceivable) };
   }
 
-  static async close(id: string, input: { closeDate?: string; reason?: string } = {}): Promise<Contract> {
+  static async close(id: string, input: { closeDate?: string; reason?: string; finalKm?: number; notes?: string } = {}): Promise<Contract> {
+    invalidateCache('contracts');
     return requestItem(`/api/contracts/${encodeURIComponent(id)}/close`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     });
   }
 
   static async cancel(id: string, reason: string): Promise<Contract> {
+    invalidateCache('contracts');
     return requestItem(`/api/contracts/${encodeURIComponent(id)}/cancel`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason }),
     });
   }
 
   static async archive(id: string, reason?: string): Promise<Contract> {
+    invalidateCache('contracts');
     return requestItem(`/api/contracts/${encodeURIComponent(id)}/archive`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason }),
     });
@@ -175,8 +195,28 @@ export class ContractClient {
       body: JSON.stringify({ dueDate, competenceDate, categoryId }),
     });
     if (!response.ok) throw await apiError(response);
-    const payload = asRecord(await response.json());
+    const payload = asApiRecord(await response.json(), 'Contract');
     if (!Array.isArray(payload.items)) throw new Error('Invalid Contract billing payload');
     return payload.items.map(validateReceivable);
+  }
+
+  static async getShareLink(id: string): Promise<ContractShareLinkResult> {
+    const response = await fetch(`/api/contracts/${encodeURIComponent(id)}/share-link`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!response.ok) throw await apiError(response);
+    return await response.json();
+  }
+
+  static async setManualSignStatus(id: string, signed: boolean): Promise<any> {
+    const response = await fetch(`/api/contracts/${encodeURIComponent(id)}/sign-status`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ signed }),
+    });
+    if (!response.ok) throw await apiError(response);
+    return await response.json();
   }
 }

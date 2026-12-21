@@ -1,9 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import type { Express, Request, Response } from 'express';
 import { UnitOfWork } from '../db/uow';
 import { AuditAction } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
-import { ContractTemplatePolicyError, validateContractTemplateContent } from '../domain/contracts/contractTemplatePolicy';
+import { classifyContractTemplateSource, CONTRACT_TEMPLATE_PLACEHOLDERS, ContractTemplatePolicyError, validateContractTemplateContent } from '../domain/contracts/contractTemplatePolicy';
+import { renderContractDocxPackage } from '../domain/contracts/contractDocxPackageRenderer';
+import { createAttachmentStorageFromEnvironment } from './r2AttachmentStorage';
+import type { ContractTemplate } from '../types/entities';
 import {
   MOVEFLEX_APPROVED_CONTRACT_MASTERS,
   MOVEFLEX_DEFAULT_TEMPLATE_KEY,
@@ -65,6 +69,22 @@ function templateKey(value: unknown): string {
   const clean = text(value, 'templateKey', 2, 80).toLowerCase().replace(/\s+/g, '-');
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(clean)) throw new TemplateValidationError('Invalid templateKey');
   return clean;
+}
+
+const SAVED_CONTRACT_KEY = /^modelo-contrato-(\d+)$/;
+
+async function nextSavedContractKey(tx: any, companyId: string): Promise<string> {
+  const raw = tx.getRawTransaction?.();
+  if (!raw) throw new Error('Contract template sequence authority unavailable');
+  await raw.execute(sql`SELECT pg_advisory_xact_lock(abs(hashtext(${`${companyId}:saved-contract-template-sequence`})))`);
+  const all = await tx.getContractTemplateRepo().findAllByCompany(companyId, true);
+  let maxNumber = 0;
+  for (const item of all) {
+    const match = SAVED_CONTRACT_KEY.exec(String(item.templateKey || ''));
+    if (!match) continue;
+    maxNumber = Math.max(maxNumber, Number(match[1]) || 0);
+  }
+  return `modelo-contrato-${String(maxNumber + 1).padStart(2, '0')}`;
 }
 
 function bodyOf(req: Request): Record<string, unknown> {
@@ -132,7 +152,7 @@ function sendError(res: Response, error: unknown): void {
     return;
   }
   if (error instanceof ApprovedMasterLockedError) {
-    res.status(409).json({ error: 'O modelo padrão MoveFlex é imutável e só aceita o arquivo mestre aprovado.' });
+    res.status(409).json({ error: 'O modelo padrão MoveFlex não pode ser alterado: ele aceita apenas o arquivo mestre aprovado.' });
     return;
   }
   if (error instanceof TemplateValidationError || error instanceof ContractTemplatePolicyError) {
@@ -149,6 +169,25 @@ function sendError(res: Response, error: unknown): void {
   }
   console.error('AUTOERP_CONTRACT_TEMPLATE_AUTHORITY_FAILURE', error);
   res.status(500).json({ error: 'Contract template operation failed' });
+}
+
+async function operationalTemplate(tx: any, template: ContractTemplate) {
+  const attachments = template.contentMarkdown.trim() ? [] : await tx.getAttachmentRepo().findByEntity(template.companyId, 'ContractTemplate', template.id);
+  const classified = classifyContractTemplateSource(template, attachments);
+  let generationMode = classified?.mode ?? null;
+  if (classified?.source) {
+    try {
+      const storage = createAttachmentStorageFromEnvironment();
+      const bytes = await storage.read(template.companyId, classified.source.storageKey!, classified.source.storageProvider as any);
+      if (bytes.length !== classified.source.fileSize || createHash('sha256').update(bytes).digest('hex') !== classified.source.checksum) throw new Error('Source checksum mismatch');
+      if (classified.mode === 'DOCX') {
+        renderContractDocxPackage(bytes, Object.fromEntries([...CONTRACT_TEMPLATE_PLACEHOLDERS].map((key) => [key, 'validation'])));
+      }
+    } catch {
+      generationMode = null;
+    }
+  }
+  return { ...template, generationMode };
 }
 
 export function registerContractTemplateRoutes(app: Express): void {
@@ -268,19 +307,12 @@ export function registerContractTemplateRoutes(app: Express): void {
           (includeArchived || !item.isArchived)
         );
 
-        // Operational selectors use the default activeOnly=true list. Approved
-        // MoveFlex standards are exposed there only when the currently linked
-        // file is byte-for-byte the approved master. Management screens ask for
-        // activeOnly=false and still see invalid/legacy sources so they can be
-        // repaired without deleting history.
-        if (!activeOnly) return base;
-
-        const operational: typeof base = [];
+        // Both surfaces receive the same validated generation authority.
+        // Management also retains unavailable records for repair/history.
+        const operational = [];
         for (const item of base) {
-          const master = getMoveFlexApprovedContractMaster(item.templateKey);
-          if (!master || await approvedMasterSource(tx, principal.companyId, item, master)) {
-            operational.push(item);
-          }
+          const projected = await operationalTemplate(tx, item);
+          if (!activeOnly || projected.generationMode) operational.push(projected);
         }
         return operational;
       });
@@ -294,9 +326,10 @@ export function registerContractTemplateRoutes(app: Express): void {
     const principal = requirePrincipal(req, res, 'VIEW_CONTRACT_TEMPLATE');
     if (!principal) return;
     try {
-      const item = await UnitOfWork.run(principal.companyId, async (tx) =>
-        await tx.getContractTemplateRepo().findByIdForCompany(principal.companyId, req.params.id)
-      );
+      const item = await UnitOfWork.run(principal.companyId, async (tx) => {
+        const template = await tx.getContractTemplateRepo().findByIdForCompany(principal.companyId, req.params.id);
+        return template ? operationalTemplate(tx, template) : undefined;
+      });
       if (!item || item.isArchived) throw new TemplateNotFoundError();
       res.json({ item });
     } catch (error) {
@@ -325,12 +358,15 @@ export function registerContractTemplateRoutes(app: Express): void {
     const body = bodyOf(req);
     try {
       rejectAuthorityFields(body);
-      const key = templateKey(body.templateKey);
-      if (getMoveFlexApprovedContractMaster(key)) throw new ApprovedMasterLockedError();
+      const requestedKey = body.templateKey === undefined || body.templateKey === null || String(body.templateKey).trim() === ''
+        ? undefined
+        : templateKey(body.templateKey);
       const title = text(body.title, 'title', 2, 160);
       const mode = sourceMode(body.sourceMode);
       const contentMarkdown = contentForMode(body, mode);
       const item = await UnitOfWork.run(principal.companyId, async (tx) => {
+        const key = requestedKey || await nextSavedContractKey(tx, principal.companyId);
+        if (getMoveFlexApprovedContractMaster(key)) throw new ApprovedMasterLockedError();
         const existing = await tx.getContractTemplateRepo().findCurrentWithLock(principal.companyId, key);
         if (existing) throw new TemplateConflictError();
         const versions = await tx.getContractTemplateRepo().findVersions(principal.companyId, key);
@@ -443,6 +479,17 @@ export function registerContractTemplateRoutes(app: Express): void {
             isCurrent: false, isActive: false, updatedAt: now,
           });
           if (!demoted) throw new TemplateConflictError();
+        }
+        const raw = tx.getRawTransaction?.();
+        if (raw && !approvedMaster) {
+          await raw.execute(sql`
+            UPDATE contract_templates
+            SET is_current = false, is_active = false, updated_at = ${now}
+            WHERE company_id = ${principal.companyId}
+              AND template_key = ${candidate.templateKey}
+              AND id != ${candidate.id}
+              AND is_current = true
+          `);
         }
         const promoted = await tx.getContractTemplateRepo().updateForCompany(principal.companyId, candidate.id, {
           isCurrent: true,

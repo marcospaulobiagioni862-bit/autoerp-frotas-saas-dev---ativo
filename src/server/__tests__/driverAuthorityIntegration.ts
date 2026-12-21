@@ -2,6 +2,7 @@ import express, { type Request, type Response as ExpressResponse, type NextFunct
 import { createServer } from 'node:http';
 import { registerDriverRoutes } from '../driverRoutes';
 import type { AuthenticatedPrincipal } from '../auth';
+import { getDefaultPermissionsForRole } from '../rolePresets';
 import { DriverStatus } from '../../types/enums';
 import { PostgresAuditLogRepository } from '../../db/repositories/postgresRepositories';
 import { runDriverDocumentIntakePromotionChecks } from './driverDocumentIntakePromotionTestRunner';
@@ -37,7 +38,7 @@ export class DriverAuthorityIntegrationRunner {
           userId: `${companyId}-user`,
           name: `${role} Integration User`,
           role,
-          permissions: [],
+          permissions: getDefaultPermissionsForRole(role),
         };
       }
       next();
@@ -94,6 +95,18 @@ export class DriverAuthorityIntegrationRunner {
       cnhExpiration: '2035-01-01',
       cnhEar: true,
       appPlatforms: ['Uber'],
+      health: {
+        bloodType: 'O+',
+        allergies: 'Nenhuma conhecida',
+        emergencyContactName: 'Contato Teste',
+        emergencyContactRelationship: 'Irmã',
+        emergencyContactPhone: '11988887777',
+      },
+      // PH-059 (2026-10-26) passou a exigir consentimento explicito do titular
+      // para gravar dados de saude. Este payload tem campos de saude, logo sem
+      // esta linha a criacao e recusada com 400 LGPD_CONSENT_REQUIRED — era o
+      // que mantinha o integration-fleet vermelho desde 2026-10-29.
+      lgpdConsent: true,
     };
 
     try {
@@ -136,6 +149,10 @@ export class DriverAuthorityIntegrationRunner {
         { label: 'apartment-unit', body: { ...baseDriver, address: { ...baseDriver.address, residenceType: 'APARTMENT', condominiumName: 'Condomínio Teste', blockTower: 'A', unit: '', floor: '3' } } },
         { label: 'apartment-floor', body: { ...baseDriver, address: { ...baseDriver.address, residenceType: 'APARTMENT', condominiumName: 'Condomínio Teste', blockTower: 'A', unit: '12', floor: '' } } },
         { label: 'other-description', body: { ...baseDriver, address: { ...baseDriver.address, residenceType: 'OTHER', residenceTypeOther: '' } } },
+        { label: 'emergency-required', body: { ...baseDriver, health: undefined } },
+        { label: 'emergency-name', body: { ...baseDriver, health: { ...baseDriver.health, emergencyContactName: '' } } },
+        { label: 'emergency-relationship', body: { ...baseDriver, health: { ...baseDriver.health, emergencyContactRelationship: '' } } },
+        { label: 'emergency-phone', body: { ...baseDriver, health: { ...baseDriver.health, emergencyContactPhone: '123' } } },
       ];
       for (const invalid of invalidCases) {
         response = await request('/api/drivers', {
@@ -143,6 +160,18 @@ export class DriverAuthorityIntegrationRunner {
         }, adminA);
         assert(response.status === 400, `invalid ${invalid.label} expected 400, got ${response.status}`);
       }
+
+      // Sem o consentimento, dados de saude nao podem ser gravados. Nenhum
+      // runner cobria isto, e foi por isso que a exigencia entrou sem ninguem
+      // notar que este teste passou a criar motorista fora da regra.
+      const { lgpdConsent: _semConsentimento, ...semConsentimento } = baseDriver;
+      response = await request('/api/drivers', {
+        method: 'POST',
+        body: JSON.stringify({ ...semConsentimento, cpf: '11144477735', email: 'sem-consentimento@example.test' }),
+      }, adminA);
+      assert(response.status === 400, `health data without LGPD consent expected 400, got ${response.status}`);
+      const consentPayload = await json(response);
+      assert(consentPayload?.code === 'LGPD_CONSENT_REQUIRED', 'refusal must identify the missing LGPD consent');
 
       response = await request('/api/drivers', {
         method: 'POST',
@@ -173,6 +202,12 @@ export class DriverAuthorityIntegrationRunner {
       assert(driverA.profession === 'Motorista de aplicativo', 'profession was not persisted');
       assert(driverA.motherName === 'Maria da Silva', 'mother name was not persisted');
       assert(driverA.pixKey === '52998224725', 'PIX key was not persisted');
+
+      response = await request(`/api/drivers/${encodeURIComponent(driverA.id)}/health`, {}, adminA);
+      assert(response.status === 200, `health created with Driver expected 200, got ${response.status}`);
+      const createdHealth = (await json(response)).health;
+      assert(createdHealth.emergencyContactName === 'Contato Teste', 'emergency contact was not persisted transactionally');
+      assert(createdHealth.emergencyContactPhone === '11988887777', 'emergency phone was not normalized/persisted');
 
       response = await request(`/api/drivers/${encodeURIComponent(driverA.id)}`, {
         method: 'PATCH', body: JSON.stringify({ phone: '(15) 99742-4411', whatsapp: '+55 (15) 99742-4411' }),

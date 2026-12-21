@@ -1,10 +1,12 @@
+import { markBusinessError, readErrorResponse } from './apiErrorPresentation';
 import { AccountingRegime } from '../types/enums';
 import { CashFlowReport, DREReport, VehicleProfitabilityReport } from '../types/reports';
 
 export class FinanceReportingApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceReportingApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -96,14 +98,10 @@ function validateCashFlowReport(value: unknown): CashFlowReport {
   return report as unknown as CashFlowReport;
 }
 
-async function errorMessage(response: Response, fallback: string): Promise<string> {
-  try {
-    const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string' && payload.error) return payload.error;
-  } catch {
-    // Fail closed: reporting never falls back to browser financial repositories.
-  }
-  return fallback;
+async function erroDaApi(response: Response, fallbackTecnico: string): Promise<FinanceReportingApiError> {
+  // Fail closed: relatorio nunca cai para repositorio financeiro do navegador.
+  const { message, exibivel } = await readErrorResponse(response, fallbackTecnico);
+  return new FinanceReportingApiError(response.status, message, exibivel);
 }
 
 export class FinanceReportingClient {
@@ -119,10 +117,7 @@ export class FinanceReportingClient {
     });
 
     if (!response.ok) {
-      throw new FinanceReportingApiError(
-        response.status,
-        await errorMessage(response, `DRE report request failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `DRE report request failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());
@@ -142,10 +137,7 @@ export class FinanceReportingClient {
     });
 
     if (!response.ok) {
-      throw new FinanceReportingApiError(
-        response.status,
-        await errorMessage(response, `Vehicle profitability request failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `Vehicle profitability request failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());
@@ -160,10 +152,7 @@ export class FinanceReportingClient {
     });
 
     if (!response.ok) {
-      throw new FinanceReportingApiError(
-        response.status,
-        await errorMessage(response, `Cash-flow report request failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `Cash-flow report request failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());

@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export interface SettlementAccountOption {
   id: string;
   name: string;
@@ -12,12 +13,33 @@ export interface SettlementPaymentMethodOption {
   active: boolean;
 }
 
+export interface QuickAccountInput {
+  name: string;
+  type?: string;
+}
+
 export interface SettlementOptions {
   accounts: SettlementAccountOption[];
   paymentMethods: SettlementPaymentMethodOption[];
 }
 
+export interface ReceiptDailyInterestQuote {
+  daysOverdue: number;
+  dailyInterestAmount: number;
+  interestAmount: number;
+  periodStartDate: string;
+  effectiveDate: string;
+  additionalInterest: number;
+  totalAmount: number;
+}
+
 export interface SettlementCommandInput {
+  dailyInterestAmount?: number;
+  settleRemainingBalance?: boolean;
+  interestAmount?: number;
+  additionalAmount?: number;
+  fineAmount?: number;
+  discountAmount?: number;
   financialAccountId: string;
   paymentMethodId: string;
   paymentAmount: number;
@@ -35,9 +57,10 @@ export function createSettlementIdempotencyKey(): string {
 }
 
 export class FinanceSettlementApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceSettlementApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -77,13 +100,14 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, credentials: 'include' });
   if (!response.ok) {
     let message = `Settlement API request failed (${response.status})`;
+    let exibivel = false;
     try {
       const payload = asRecord(await response.json());
-      if (typeof payload.error === 'string' && payload.error) message = payload.error;
+      if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
     } catch {
       // Fail closed; never use local persistence as fallback.
     }
-    throw new FinanceSettlementApiError(response.status, message);
+    throw new FinanceSettlementApiError(response.status, message, exibivel);
   }
   return await response.json();
 }
@@ -108,11 +132,51 @@ export class FinanceSettlementClient {
     };
   }
 
+  static async getReceiptDailyInterestQuote(
+    receivableId: string,
+    effectiveDate: string,
+    dailyInterestAmount: number
+  ): Promise<ReceiptDailyInterestQuote> {
+    const params = new URLSearchParams({ date: effectiveDate, daily: String(dailyInterestAmount) });
+    const payload = asRecord(await requestJson(`/api/finance/receivables/${encodeURIComponent(receivableId)}/daily-interest-quote?${params.toString()}`));
+    const row = asRecord(payload.quote);
+    const quote: ReceiptDailyInterestQuote = {
+      daysOverdue: Number(row.daysOverdue),
+      dailyInterestAmount: Number(row.dailyInterestAmount),
+      interestAmount: Number(row.interestAmount),
+      periodStartDate: typeof row.periodStartDate === 'string' ? row.periodStartDate : '',
+      effectiveDate: typeof row.effectiveDate === 'string' ? row.effectiveDate : effectiveDate,
+      additionalInterest: Number(row.additionalInterest),
+      totalAmount: Number(row.totalAmount),
+    };
+    if (
+      !Number.isFinite(quote.daysOverdue) ||
+      !Number.isFinite(quote.dailyInterestAmount) ||
+      !Number.isFinite(quote.interestAmount) ||
+      !Number.isFinite(quote.additionalInterest) ||
+      !Number.isFinite(quote.totalAmount) ||
+      !quote.periodStartDate ||
+      !quote.effectiveDate
+    ) {
+      throw new Error('Invalid daily interest quote response');
+    }
+    return quote;
+  }
+
   static async registerReceipt(receivableId: string, input: SettlementCommandInput): Promise<void> {
     await requestJson(`/api/finance/receivables/${encodeURIComponent(receivableId)}/receipt`, postJson(input));
   }
 
   static async registerPayment(payableId: string, input: SettlementCommandInput): Promise<void> {
     await requestJson(`/api/finance/payables/${encodeURIComponent(payableId)}/payment`, postJson(input));
+  }
+
+  static async quickCreateAccount(input: QuickAccountInput): Promise<SettlementAccountOption> {
+    const payload = asRecord(await requestJson('/api/finance/settlement-options/quick-account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    }));
+    return normalizeAccount(payload.account);
   }
 }

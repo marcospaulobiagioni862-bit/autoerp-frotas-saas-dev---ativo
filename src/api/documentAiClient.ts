@@ -1,7 +1,9 @@
+import { markBusinessError } from './apiErrorPresentation';
 export type DocumentAiStatus =
   | 'PENDING'
   | 'PROCESSING'
   | 'REVIEW_REQUIRED'
+  | 'COMPLETED'
   | 'APPROVED'
   | 'REJECTED'
   | 'FAILED';
@@ -73,6 +75,14 @@ export interface DocumentAiExtractionHistoryItem {
   updatedAt: string;
 }
 
+export type DocumentAiObservabilityStatus =
+  | 'PENDING'
+  | 'PROCESSING'
+  | 'REVIEW_REQUIRED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'FAILED';
+
 export interface DocumentAiObservability {
   runtime: {
     mode: DocumentAiRuntimeMode;
@@ -80,7 +90,7 @@ export interface DocumentAiObservability {
     syntheticOnly: true;
     automaticExecution: false;
   };
-  counts: Record<DocumentAiStatus, number> & { total: number };
+  counts: Record<DocumentAiObservabilityStatus, number> & { total: number };
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -163,9 +173,9 @@ export function parseDocumentAiExtraction(value: unknown): DocumentAiExtraction 
   };
 }
 
-const OBSERVABILITY_STATUSES: readonly DocumentAiStatus[] = [
+const OBSERVABILITY_STATUSES = [
   'PENDING', 'PROCESSING', 'REVIEW_REQUIRED', 'APPROVED', 'REJECTED', 'FAILED',
-];
+] as const;
 
 export function parseDocumentAiObservability(value: unknown): DocumentAiObservability {
   const payload = exactRecord(value, ['runtime', 'counts']);
@@ -278,13 +288,14 @@ export function parseDocumentAiExtractionHistory(value: unknown): DocumentAiExtr
 
 async function errorFrom(response: Response): Promise<Error> {
   let message = `Falha na revisão documental (${response.status}).`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve the status-only message for non-JSON failures.
   }
-  return new Error(message);
+  return markBusinessError(new Error(message), exibivel);
 }
 
 export class DocumentAiClient {

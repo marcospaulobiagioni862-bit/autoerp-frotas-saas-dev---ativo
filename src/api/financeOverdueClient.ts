@@ -1,7 +1,9 @@
+import { markBusinessError } from './apiErrorPresentation';
 export class FinanceOverdueApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceOverdueApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -106,11 +108,12 @@ function processingDate(value: string): string {
 
 async function apiError(response: Response): Promise<FinanceOverdueApiError> {
   let message = `Overdue finance request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string' && payload.error) message = payload.error;
+    if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {}
-  return new FinanceOverdueApiError(response.status, message);
+  return new FinanceOverdueApiError(response.status, message, exibivel);
 }
 
 export class FinanceOverdueClient {

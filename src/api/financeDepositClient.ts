@@ -1,9 +1,11 @@
+import { markBusinessError } from './apiErrorPresentation';
 import { SecurityDeposit, SecurityDepositMovement } from '../types/entities';
 
 export class FinanceDepositApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceDepositApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -24,11 +26,12 @@ function validateMovement(value: unknown): SecurityDepositMovement {
 }
 async function apiError(response: Response): Promise<FinanceDepositApiError> {
   let message = `Security deposit request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string' && payload.error) message = payload.error;
+    if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
   } catch { /* fail closed */ }
-  return new FinanceDepositApiError(response.status, message);
+  return new FinanceDepositApiError(response.status, message, exibivel);
 }
 
 export interface ReceiveSecurityDepositInput {
@@ -72,7 +75,12 @@ export class FinanceDepositClient {
     });
     if (!response.ok) throw await apiError(response);
     const payload = asRecord(await response.json());
-    return { deposit: validateDeposit(payload.deposit), movement: validateMovement(payload.movement) };
+    const result = { deposit: validateDeposit(payload.deposit), movement: validateMovement(payload.movement) };
+    const reconciliation = await fetch(`/api/contracts/${encodeURIComponent(input.contractId)}/reconcile-deposit-receivable`, {
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}',
+    });
+    if (!reconciliation.ok) throw await apiError(reconciliation);
+    return result;
   }
   static returnDeposit(input: ReturnSecurityDepositInput) { return command('return', input); }
   static compensate(input: CompensateSecurityDepositInput) { return command('compensate', input); }

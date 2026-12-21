@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { db } from '../../db';
 import type { AuthenticatedPrincipal } from '../auth';
+import { getDefaultPermissionsForRole } from '../rolePresets';
 import { registerAttachmentRoutes } from '../attachmentRoutes';
 import { registerContractTemplateRoutes } from '../contractTemplateRoutes';
 
@@ -22,12 +23,12 @@ async function json(response: globalThis.Response): Promise<any> {
 }
 
 export async function runContractTemplateFileSourceRegression(): Promise<void> {
-  const companyA = 'contract-template-file-company-a';
-  const companyB = 'contract-template-file-company-b';
-  const adminAId = 'contract-template-file-admin-a';
-  const adminBId = 'contract-template-file-admin-b';
-  const operationalAId = 'contract-template-file-operational-a';
   const suffix = randomUUID().slice(0, 8);
+  const companyA = `contract-template-file-company-a-${suffix}`;
+  const companyB = `contract-template-file-company-b-${suffix}`;
+  const adminAId = `contract-template-file-admin-a-${suffix}`;
+  const adminBId = `contract-template-file-admin-b-${suffix}`;
+  const operationalAId = `contract-template-file-operational-a-${suffix}`;
   const originalStorageDir = process.env.ATTACHMENT_STORAGE_DIR;
   const originalDurable = process.env.ATTACHMENT_STORAGE_DURABLE;
   const storageDir = await mkdtemp(join(tmpdir(), 'autoerp-contract-template-file-'));
@@ -36,15 +37,15 @@ export async function runContractTemplateFileSourceRegression(): Promise<void> {
 
   await db.execute(sql`
     INSERT INTO companies (id, document, name, status, created_at, updated_at) VALUES
-      (${companyA}, 'CTF-A', 'Contract Template File A', 'ACTIVE', NOW(), NOW()),
-      (${companyB}, 'CTF-B', 'Contract Template File B', 'ACTIVE', NOW(), NOW())
+      (${companyA}, ${`CTF-A-${suffix}`}, 'Contract Template File A', 'ACTIVE', NOW(), NOW()),
+      (${companyB}, ${`CTF-B-${suffix}`}, 'Contract Template File B', 'ACTIVE', NOW(), NOW())
     ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, status='ACTIVE', updated_at=NOW()
   `);
   await db.execute(sql`
     INSERT INTO users (id, company_id, name, email, role, active, created_at, updated_at) VALUES
-      (${adminAId}, ${companyA}, 'Template Admin A', 'template-admin-a@example.test', 'ADMIN', true, NOW(), NOW()),
-      (${adminBId}, ${companyB}, 'Template Admin B', 'template-admin-b@example.test', 'ADMIN', true, NOW(), NOW()),
-      (${operationalAId}, ${companyA}, 'Template Operational A', 'template-operational-a@example.test', 'OPERATIONAL', true, NOW(), NOW())
+      (${adminAId}, ${companyA}, 'Template Admin A', ${`template-admin-a-${suffix}@example.test`}, 'ADMIN', true, NOW(), NOW()),
+      (${adminBId}, ${companyB}, 'Template Admin B', ${`template-admin-b-${suffix}@example.test`}, 'ADMIN', true, NOW(), NOW()),
+      (${operationalAId}, ${companyA}, 'Template Operational A', ${`template-operational-a-${suffix}@example.test`}, 'OPERATIONAL', true, NOW(), NOW())
     ON CONFLICT (id) DO NOTHING
   `);
 
@@ -56,7 +57,7 @@ export async function runContractTemplateFileSourceRegression(): Promise<void> {
     const userId = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'] : '';
     if (companyId && role && userId) {
       (req as Request & { principal?: AuthenticatedPrincipal }).principal = {
-        companyId, userId, name: `${role} Contract Template File`, role, permissions: [],
+        companyId, userId, name: `${role} Contract Template File`, role, permissions: getDefaultPermissionsForRole(role),
       };
     }
     next();
@@ -98,6 +99,31 @@ export async function runContractTemplateFileSourceRegression(): Promise<void> {
 
   try {
     let response = await request('/api/contract-templates', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Contrato salvo automático A',
+        contentMarkdown: 'Contrato {{contract.number}} para {{driver.name}} no veículo {{vehicle.plate}}.',
+      }),
+    }, adminA);
+    assert(response.status === 201, `auto-numbered saved template A expected 201, got ${response.status}`);
+    const autoSavedA = (await json(response)).item;
+    const autoMatchA = /^modelo-contrato-(\d+)$/.exec(String(autoSavedA.templateKey));
+    assert(Boolean(autoMatchA), 'saved template must receive a server-generated sequential key');
+
+    response = await request('/api/contract-templates', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Contrato salvo automático B',
+        contentMarkdown: 'Contrato {{contract.number}} para {{driver.name}} no veículo {{vehicle.plate}}.',
+      }),
+    }, adminA);
+    assert(response.status === 201, `auto-numbered saved template B expected 201, got ${response.status}`);
+    const autoSavedB = (await json(response)).item;
+    const autoMatchB = /^modelo-contrato-(\d+)$/.exec(String(autoSavedB.templateKey));
+    assert(Boolean(autoMatchB), 'second saved template must receive a server-generated sequential key');
+    assert(Number(autoMatchB?.[1]) === Number(autoMatchA?.[1]) + 1, 'saved template sequence must advance exactly by one');
+
+    response = await request('/api/contract-templates', {
       method: 'POST',
       body: JSON.stringify({
         templateKey: `markdown-${suffix}`,
