@@ -199,14 +199,23 @@ async function run(): Promise<void> {
     new URL('../../../server/trafficTicketAuthority.ts', import.meta.url),
     'utf8'
   );
+  const cancelReceivableFn = trafficAuthorityCode.match(
+    /async function cancelReceivableIfOpen\([\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(cancelReceivableFn, 'TT-GUARD-07a: cancelReceivableIfOpen deve existir');
   assert.match(
-    trafficAuthorityCode,
-    /cancelReceivableIfOpen[\s\S]*?allowTrafficTicketCancellation:\s*true/,
+    cancelReceivableFn,
+    /allowTrafficTicketCancellation:\s*true/,
     'TT-GUARD-07: cancelReceivableIfOpen na autoridade de trânsito deve declarar allowTrafficTicketCancellation: true'
   );
+
+  const cancelPayableFn = trafficAuthorityCode.match(
+    /async function cancelPayableIfOpen\([\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(cancelPayableFn, 'TT-GUARD-08a: cancelPayableIfOpen deve existir');
   assert.match(
-    trafficAuthorityCode,
-    /cancelPayableIfOpen[\s\S]*?allowTrafficTicketCancellation:\s*true/,
+    cancelPayableFn,
+    /allowTrafficTicketCancellation:\s*true/,
     'TT-GUARD-08: cancelPayableIfOpen na autoridade de trânsito deve declarar allowTrafficTicketCancellation: true'
   );
 
