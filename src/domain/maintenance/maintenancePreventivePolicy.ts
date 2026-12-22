@@ -1,4 +1,4 @@
-import { alertStageForDays, daysUntilExpiration } from '../documents/documentPolicy';
+import { daysUntilExpiration } from '../documents/documentPolicy';
 import type { MaintenanceDueStage, MaintenancePlan, MaintenanceProjectedStatus } from '../../types/entities';
 
 export interface MaintenanceProjectionRule {
@@ -36,7 +36,7 @@ function kmStage(remaining?:number,rule?:MaintenanceProjectionRule):MaintenanceD
 }
 function dayStage(remaining:number|undefined,rule?:MaintenanceProjectionRule):MaintenanceDueStage{
   if(remaining===undefined)return 'NONE';
-  if(!rule)return alertStageForDays(remaining) as MaintenanceDueStage;
+  if(!rule){if(remaining<0)return 'POST_DUE';if(remaining===0)return 'DUE_TODAY';if(remaining<=7)return 'D7';if(remaining<=15)return 'D15';return 'NONE';}
   if(remaining < -rule.toleranceDays)return 'POST_DUE';
   if(remaining<=0)return 'DUE_TODAY';
   if(rule.urgentDays>0&&remaining<=rule.urgentDays)return 'D7';
