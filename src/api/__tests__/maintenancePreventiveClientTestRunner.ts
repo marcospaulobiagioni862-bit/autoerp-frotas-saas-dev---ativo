@@ -58,6 +58,16 @@ try{
   try{await MaintenancePreventiveClient.getGlobalRule();invalidRuleAccepted=true;}catch{}
   if(invalidRuleAccepted)throw new Error('Non-numeric maintenance rule must fail closed');
 
+  mock({item:{...baseRule,scopeType:'CATEGORY',scopeKey:'MOTORCYCLE'}});
+  const categoryRule=await MaintenancePreventiveClient.getGlobalRule();
+  if(categoryRule.scopeType!=='CATEGORY'||categoryRule.scopeKey!=='MOTORCYCLE')throw new Error('CATEGORY scopeType was not preserved');
+  for(const rejectedScope of ['MODEL','MAINTENANCE_TYPE','VEHICLE']){
+    mock({item:{...baseRule,scopeType:rejectedScope}});
+    let accepted=false;
+    try{await MaintenancePreventiveClient.getGlobalRule();accepted=true;}catch{}
+    if(accepted)throw new Error(`Removed scopeType ${rejectedScope} must fail closed`);
+  }
+
   mock({items:[baseOil]});
   const [oil]=await MaintenancePreventiveClient.listOilChanges();
   if(oil.filterChanged!==false)throw new Error('Canonical false filterChanged was not preserved');
