@@ -7,26 +7,13 @@ import {
   AdminUserNotFoundError,
   type AdminUserActor,
 } from './adminUserAuthority';
+import { requirePermission } from './permissionEnforcement';
+import { PERMISSIONS_CATALOG, VALID_PERMISSION_KEYS } from './permissionsCatalog';
 
 class AdminUserValidationError extends Error {}
 
-function principal(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
-function requirePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const item = principal(req);
-  if (!item) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(item.role || '').toUpperCase();
-  const permissions = Array.isArray(item.permissions) ? item.permissions : [];
-  if (role !== 'ADMIN' && !permissions.includes('*') && !permissions.includes('MANAGE_USERS')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return item;
+function requirePrincipal(req: Request, res: Response, permission = 'admin.users.write'): AuthenticatedPrincipal | null {
+  return requirePermission(req, res, permission, ['ADMIN', 'MANAGE_USERS']);
 }
 
 function actorFrom(item: AuthenticatedPrincipal, req?: Request): AdminUserActor {
@@ -118,6 +105,57 @@ export function registerAdminUserRoutes(app: Express): void {
     try {
       const active = parseActiveBody(req.body);
       res.json({ item: await AdminUserAuthority.setActive(actorFrom(p), req.params.id, active) });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.get('/api/admin/permissions/catalog', async (req, res) => {
+    const p = requirePrincipal(req, res, 'admin.users.read');
+    if (!p) return;
+    res.json({ items: PERMISSIONS_CATALOG });
+  });
+
+  app.get('/api/admin/users/:id/grants', async (req, res) => {
+    const p = requirePrincipal(req, res, 'admin.users.read');
+    if (!p) return;
+    try {
+      const items = await AdminUserAuthority.list(actorFrom(p));
+      const target = items.find((u) => u.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      res.json({
+        userId: target.id,
+        role: target.role,
+        permissions: target.permissions ?? [],
+      });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.put('/api/admin/users/:id/grants', async (req, res) => {
+    const p = requirePrincipal(req, res, 'admin.users.write');
+    if (!p) return;
+    try {
+      const body = objectBody(req.body);
+      if (!Array.isArray(body.permissions) || !body.permissions.every((item) => typeof item === 'string')) {
+        throw new AdminUserValidationError();
+      }
+      const grants = (body.permissions as string[]).map((g) => g.trim()).filter(Boolean);
+      if (grants.some((g) => g !== '*' && !VALID_PERMISSION_KEYS.has(g))) {
+        throw new AdminUserValidationError();
+      }
+      const items = await AdminUserAuthority.list(actorFrom(p));
+      const target = items.find((u) => u.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      const updated = await AdminUserAuthority.setPermissions(actorFrom(p), req.params.id, target.role, grants);
+      res.json({ item: updated });
     } catch (error) {
       sendError(res, error);
     }

@@ -47,10 +47,20 @@ export const users = pgTable('users', {
   phone: text('phone'),
   avatarUrl: text('avatar_url'),
   active: boolean('active').notNull().default(true),
+  isAdmin: boolean('is_admin').notNull().default(false),
   permissions: text('permissions').array(),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true, mode: 'string' }),
   createdAt: timestamp('created_at', { mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { mode: 'string' }).notNull().defaultNow(),
+});
+
+export const userPermissionGrants = pgTable('user_permission_grants', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id').notNull(),
+  userId: text('user_id').notNull(),
+  permission: text('permission').notNull(),
+  grantedBy: text('granted_by'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 });
 
 export const vehicles = pgTable('vehicles', {
