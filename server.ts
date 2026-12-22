@@ -6,6 +6,7 @@ import { AuditAction } from './src/types/enums';
 import { hasDriverHealthPermission } from './src/shared/security/driverHealthAuthorization';
 import { registerVehicleRoutes } from './src/server/vehicleRoutes';
 import { registerPublicContractRoutes } from './src/server/contractRoutes';
+import { registerPublicDriverFormRoutes } from './src/server/driverFormTokenRoutes';
 import { requestCorrelationMiddleware } from './src/server/requestCorrelation';
 import { marcarRespostasExibiveis } from './src/server/mensagemDoUsuario';
 import { registerOpsHealthRoutes } from './src/server/opsHealthRoutes';
@@ -612,6 +613,8 @@ async function startServer() {
   // PH-069: Public contract PDF access via share token must be registered BEFORE
   // the authenticated /api middleware so drivers without active session can view the contract.
   registerPublicContractRoutes(app);
+  // PH-057: Public driver complementary form routes must also be registered BEFORE /api auth middleware.
+  registerPublicDriverFormRoutes(app);
 
   // Middleware for injecting tenant context securely
   app.use('/api', async (req: Request, res: Response, next: NextFunction) => {

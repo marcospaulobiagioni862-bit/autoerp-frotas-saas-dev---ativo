@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { UnitOfWork } from '../db/uow';
@@ -149,8 +150,39 @@ export function registerDriverFormTokenRoutes(app: Express): void {
     }
   });
 
+  registerPublicDriverFormRoutes(app);
+}
+
+const PUBLIC_DRIVER_FORM_ROUTES_REGISTERED = Symbol('PUBLIC_DRIVER_FORM_ROUTES_REGISTERED');
+
+const publicDriverFormGlobalRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Muitas requisições para o formulário do motorista. Tente novamente em alguns minutos.' },
+});
+
+const publicDriverFormResourceRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Muitas tentativas para este formulário. Tente novamente em alguns minutos.' },
+});
+
+export function registerPublicDriverFormRoutes(app: Express): void {
+  if ((app as any)[PUBLIC_DRIVER_FORM_ROUTES_REGISTERED]) {
+    return;
+  }
+  (app as any)[PUBLIC_DRIVER_FORM_ROUTES_REGISTERED] = true;
+
   // 2. Consulta pública dos dados para preenchimento (sem autenticação prévia)
-  app.get('/api/public/driver-form/:token', async (req: Request, res: Response) => {
+  app.get(
+    '/api/public/driver-form/:token',
+    publicDriverFormGlobalRateLimiter,
+    publicDriverFormResourceRateLimiter,
+    async (req: Request, res: Response) => {
     const tokenStr = typeof req.params.token === 'string' ? req.params.token.trim() : '';
     if (!tokenStr || tokenStr.length < 32) {
       res.status(404).json({ error: 'Este link de formulário não é válido ou expirou.' });
@@ -241,7 +273,11 @@ export function registerDriverFormTokenRoutes(app: Express): void {
   });
 
   // 3. Envio público do formulário preenchido pelo motorista
-  app.post('/api/public/driver-form/:token', async (req: Request, res: Response) => {
+  app.post(
+    '/api/public/driver-form/:token',
+    publicDriverFormGlobalRateLimiter,
+    publicDriverFormResourceRateLimiter,
+    async (req: Request, res: Response) => {
     const tokenStr = typeof req.params.token === 'string' ? req.params.token.trim() : '';
     if (!tokenStr || tokenStr.length < 32) {
       res.status(404).json({ error: 'Este link de formulário não é válido ou expirou.' });
