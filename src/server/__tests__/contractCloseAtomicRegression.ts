@@ -17,14 +17,20 @@ try {
     if (!trimmed || trimmed.startsWith('#')) continue;
     const match = /^([A-Z0-9_]+)="?([^"]*)"?$/.exec(trimmed);
     if (match) {
-      process.env[match[1]] = match[2];
+      // AUTOERP-09 (conserto de 22/12): NAO sobrescrever o que ja veio do ambiente.
+      // Antes isto clobberava DATABASE_URL e arrastava a suite para o Neon de homologacao
+      // COMPARTILHADO, mesmo quando quem rodava apontava um banco descartavel -- contra a regra
+      // 3.7(i). Agora o arquivo do home so preenche o que esta faltando.
+      if (process.env[match[1]] === undefined) process.env[match[1]] = match[2];
     }
   }
 } catch (e) {
   console.warn('Could not read ~/.config/autoerp-neon.env:', e);
 }
 
-const neonUrl = process.env.HOMOLOG_DATABASE_URL || process.env.STAGING_MAIN_DATABASE_URL || process.env.DATABASE_URL;
+// DATABASE_URL explicito vem PRIMEIRO: e assim que a CI roda (Postgres proprio do job) e e assim que
+// se roda contra um banco descartavel local. Os dois de homologacao ficam como ultimo recurso.
+const neonUrl = process.env.DATABASE_URL || process.env.HOMOLOG_DATABASE_URL || process.env.STAGING_MAIN_DATABASE_URL;
 if (!neonUrl) {
   console.error('FATAL: Database URL is required to run contract close atomic regression.');
   process.exit(1);
@@ -38,7 +44,16 @@ export async function runContractCloseAtomicRegression(): Promise<void> {
   const { db } = await import('../../db/index');
   const { registerContractRoutes } = await import('../contractRoutes');
 
-  const companyId = 'v2demo-ngcompany001';
+  // AUTOERP-09 (revisao cruzada de 21/12, conserto de 22/12): a suite dependia da empresa e do
+  // usuario do seed de demonstracao ('v2demo-ngcompany001' e o seu '-user-admin'), que existem no banco
+  // de homologacao do dev e NAO existem no banco que a CI monta. Era por isso que ela passava aqui e
+  // dava 403 la: o cenario 3 entra em ensureContractCloseReceivables -> FinancialAuthorizationService,
+  // que RELE o usuario do banco (FinancialAuthorizationService.ts:170) em vez de confiar no principal
+  // posto no request, e levantava 'Acesso negado: Usuario nao encontrado'. O 403 nao era falha da
+  // guarda nem do encerramento: era fixture faltando.
+  // Agora a suite cria a propria empresa e o proprio usuario, e os apaga no fim. Nada de dado ambiente.
+  const companyId = 'test-co-autoerp09-close';
+  const adminUserId = 'test-user-autoerp09-close-admin';
   console.log('=== TESTE DE REGRESSÃO: ENCERRAMENTO ATÔMICO E LEITURA DE KM (AUTOERP-09) ===');
 
   // 1. Criar dados de isolamento para o teste
@@ -51,6 +66,19 @@ export async function runContractCloseAtomicRegression(): Promise<void> {
   const initialKm = 20000;
 
   try {
+    // 1.0 Empresa e usuario proprios da suite (ver nota no topo: sem eles a CI da 403)
+    await db.execute(sql`
+      INSERT INTO companies (id, name, status, created_at, updated_at)
+      VALUES (${companyId}, 'AUTOERP-09 Close Atomic Co', 'ACTIVE', NOW(), NOW())
+      ON CONFLICT (id) DO NOTHING;
+    `);
+
+    await db.execute(sql`
+      INSERT INTO users (id, company_id, name, email, role, active, permissions, created_at, updated_at)
+      VALUES (${adminUserId}, ${companyId}, 'Admin Test Close', 'admin-close@autoerp09.test', 'ADMIN', true, ARRAY['*'], NOW(), NOW())
+      ON CONFLICT (id) DO NOTHING;
+    `);
+
     // 1.1 Inserir motorista e veículo de teste
     const testCpf = String(Math.floor(10000000000 + Math.random() * 89999999999));
     const testCnh = String(Math.floor(10000000000 + Math.random() * 89999999999));
@@ -95,7 +123,7 @@ export async function runContractCloseAtomicRegression(): Promise<void> {
 
     const adminActor: AuthenticatedPrincipal = {
       companyId,
-      userId: 'v2demo-ngcompany001-user-admin',
+      userId: adminUserId,
       name: 'Admin Test Close',
       role: 'ADMIN',
       permissions: ['*'],
@@ -239,6 +267,13 @@ export async function runContractCloseAtomicRegression(): Promise<void> {
     await db.execute(sql`DELETE FROM contracts WHERE id = ${testContractId};`);
     await db.execute(sql`DELETE FROM vehicles WHERE id = ${testVehicleId};`);
     await db.execute(sql`DELETE FROM drivers WHERE id = ${testDriverId};`);
+    // A categoria de KM excedente e criada por ensureExcessKmCategory durante o cenario 3.
+    await db.execute(sql`DELETE FROM financial_categories WHERE company_id = ${companyId};`);
+    await db.execute(sql`DELETE FROM users WHERE id = ${adminUserId};`);
+    await db.execute(sql`DELETE FROM companies WHERE id = ${companyId};`);
+    // audit_logs NAO entra na limpeza: a trigger prevent_audit_modification proibe DELETE na
+    // auditoria, e esta certa em proibir. As linhas sobram apontando para a empresa de teste; como
+    // a empresa some, elas ficam orfas por desenho da propria auditoria imutavel.
   }
 
   console.log('\n=== SUÍTE DE REGRESSÃO AUTOERP-09: 100% VERDE ===\n');
