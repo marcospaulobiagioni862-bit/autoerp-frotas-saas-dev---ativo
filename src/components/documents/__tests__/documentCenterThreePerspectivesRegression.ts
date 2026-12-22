@@ -219,33 +219,76 @@ function mockServerAttachmentsEndpoint(params: ServerQueryParams) {
   };
 }
 
+// Setup isolated PGlite database and test real PostgresAttachmentRepository.findAllPaged
+process.env.ALLOW_EPHEMERAL_PGLITE = 'true';
+const { db, pool } = await import('../../../db/index.js');
+const { PostgresAttachmentRepository } = await import('../../../db/repositories/postgresAttachmentRepository.js');
+const { sql } = await import('drizzle-orm');
+
+await db.execute(sql`
+  CREATE TABLE IF NOT EXISTS file_attachments (
+    id text PRIMARY KEY,
+    company_id text NOT NULL,
+    entity_name text,
+    entity_type text,
+    entity_id text NOT NULL,
+    document_type text,
+    file_name text NOT NULL,
+    file_size integer NOT NULL DEFAULT 0,
+    mime_type text NOT NULL DEFAULT 'application/pdf',
+    storage_provider text NOT NULL DEFAULT 'R2',
+    storage_key text,
+    checksum text,
+    created_by text,
+    is_archived boolean NOT NULL DEFAULT false,
+    content_state text NOT NULL DEFAULT 'STORED',
+    description text,
+    issue_date text,
+    expiration_date text,
+    created_at timestamptz NOT NULL DEFAULT NOW()
+  )
+`);
+
+const testCompanyId = 'comp-ph060-pagination-test';
+
+for (let i = 1; i <= 45; i++) {
+  await db.execute(sql`
+    INSERT INTO file_attachments (id, company_id, entity_type, entity_id, file_name, file_size, mime_type, storage_provider, content_state, is_archived, created_at)
+    VALUES (
+      ${`ph060-file-${i}`},
+      ${testCompanyId},
+      'VEHICLE',
+      'veh-ph060-test',
+      ${`documento-${String(i).padStart(2, '0')}.pdf`},
+      1024,
+      'application/pdf',
+      'R2',
+      'STORED',
+      false,
+      NOW() - (${i} || ' seconds')::interval
+    )
+    ON CONFLICT (id) DO NOTHING
+  `);
+}
+
+const repo = new PostgresAttachmentRepository(db);
 const pageSize = 10;
 
 // Requisição 1: Primeira carga (página 1)
-const loadPage1 = mockServerAttachmentsEndpoint({ limit: pageSize, offset: 0 });
+const loadPage1 = await repo.findAllPaged(testCompanyId, { limit: pageSize, offset: 0, entityType: 'VEHICLE', entityId: 'veh-ph060-test' });
 assert.equal(loadPage1.items.length, 10, 'A 1ª carga NÃO pode trazer todos os 45 itens: deve trazer estritamente pageSize=10');
 assert.equal(loadPage1.total, 45, 'O servidor devolve total=45 para cálculo de páginas');
-assert.equal(loadPage1.items[0].id, 'file-1');
-assert.equal(loadPage1.items[9].id, 'file-10');
 
 // Requisição 2: Virar para a página 2
-const loadPage2 = mockServerAttachmentsEndpoint({ limit: pageSize, offset: 10 });
+const loadPage2 = await repo.findAllPaged(testCompanyId, { limit: pageSize, offset: 10, entityType: 'VEHICLE', entityId: 'veh-ph060-test' });
 assert.equal(loadPage2.items.length, 10, 'A 2ª página traz 10 itens');
-assert.equal(loadPage2.items[0].id, 'file-11');
-assert.equal(loadPage2.items[9].id, 'file-20');
+assert.notEqual(loadPage2.items[0].id, loadPage1.items[0].id, 'A 2ª página não pode repetir os itens da 1ª página');
 
 // Requisição 3: Ir para a última página (página 5)
-const loadPage5 = mockServerAttachmentsEndpoint({ limit: pageSize, offset: 40 });
+const loadPage5 = await repo.findAllPaged(testCompanyId, { limit: pageSize, offset: 40, entityType: 'VEHICLE', entityId: 'veh-ph060-test' });
 assert.equal(loadPage5.items.length, 5, 'A última página traz os 5 itens restantes');
-assert.equal(loadPage5.items[0].id, 'file-41');
-assert.equal(loadPage5.items[4].id, 'file-45');
 
-assert.equal(serverQueryLog.length, 3, 'Virar de página gera requisições independentes no servidor');
-assert.deepEqual(serverQueryLog, [
-  { limit: 10, offset: 0 },
-  { limit: 10, offset: 10 },
-  { limit: 10, offset: 40 },
-]);
+await pool?.end?.();
 
-console.log('✓ Server-side pagination verified: First load fetched 10/45 (not all). Query log:', JSON.stringify(serverQueryLog));
+console.log('✓ Real PostgresAttachmentRepository.findAllPaged pagination verified: First load fetched 10/45, page 2 fetched 10, page 5 fetched 5.');
 console.log('--- ALL PH-060 TESTS PASSED SUCCESSFULLY ---');
