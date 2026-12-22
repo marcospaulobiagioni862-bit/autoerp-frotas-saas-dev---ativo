@@ -807,3 +807,24 @@ export const settlementCompositions = pgTable('settlement_compositions', {
     withCheck: sql`${t.companyId} = current_setting('app.current_tenant', true)`,
   }),
 })).enableRLS();
+
+// PH-074 / PH-078: IPVA and Licensing calendar by UF, plate final digit, and exercise year
+export const vehicleTaxCalendars = pgTable('vehicle_tax_calendars', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  uf: text('uf').notNull(),
+  plateFinal: text('plate_final').notNull(),
+  exerciseYear: integer('exercise_year').notNull(),
+  taxType: text('tax_type').notNull(),
+  installmentNumber: integer('installment_number').notNull().default(1),
+  dueDate: text('due_date').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (t) => ({
+  lookupIdx: index('idx_vehicle_tax_calendars_lookup').on(t.companyId, t.uf, t.plateFinal, t.exerciseYear, t.taxType),
+  tenantPolicy: pgPolicy('tenant_isolation_policy', {
+    for: 'all',
+    using: sql`${t.companyId} = current_setting('app.current_tenant', true)`,
+    withCheck: sql`${t.companyId} = current_setting('app.current_tenant', true)`,
+  }),
+})).enableRLS();

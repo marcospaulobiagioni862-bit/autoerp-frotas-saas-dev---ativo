@@ -221,7 +221,7 @@ function mockServerAttachmentsEndpoint(params: ServerQueryParams) {
 
 // Setup isolated PGlite database and test real PostgresAttachmentRepository.findAllPaged
 process.env.ALLOW_EPHEMERAL_PGLITE = 'true';
-const { db, pool } = await import('../../../db/index.js');
+const { db } = await import('../../../db/index.js');
 const { PostgresAttachmentRepository } = await import('../../../db/repositories/postgresAttachmentRepository.js');
 const { sql } = await import('drizzle-orm');
 
@@ -288,7 +288,7 @@ assert.notEqual(loadPage2.items[0].id, loadPage1.items[0].id, 'A 2ª página nã
 const loadPage5 = await repo.findAllPaged(testCompanyId, { limit: pageSize, offset: 40, entityType: 'VEHICLE', entityId: 'veh-ph060-test' });
 assert.equal(loadPage5.items.length, 5, 'A última página traz os 5 itens restantes');
 
-await pool?.end?.();
+
 
 console.log('✓ Real PostgresAttachmentRepository.findAllPaged pagination verified: First load fetched 10/45, page 2 fetched 10, page 5 fetched 5.');
 console.log('--- ALL PH-060 TESTS PASSED SUCCESSFULLY ---');
