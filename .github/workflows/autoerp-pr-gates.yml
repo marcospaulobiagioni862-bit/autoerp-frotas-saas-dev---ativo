@@ -759,6 +759,25 @@ jobs:
       - name: Company profile phone and zipCode sanitization invariants
         run: npm run test:company-profile-sanitization
 
+      # PH-084 / PH-092 / PH-123 (revisao cruzada de 21/12). As tres suites existiam, passavam e nao
+      # eram executadas por ninguem: nenhum step aqui, e os scripts do package.json saiam com EXIT=1
+      # ("DATABASE_URL is required") porque a opt-in do PGlite so era exportada na mao por quem as
+      # escreveu. E a repeticao do AUTOERP-95 e do AUTOERP-40, ja registrados neste mesmo arquivo.
+      # Entram no validate-fast porque sao hermeticas: PGlite efemero com as migrations reais de
+      # drizzle/*.sql, zero acesso a banco do ERP (conferido rodando cada uma com o ambiente limpo).
+      - name: Mutation route authorization fail-closed (PH-084)
+        run: npm run test:mutation-auth
+
+      - name: Contract template server-side enforcement (PH-092)
+        run: npm run test:contract-template-server-validation
+
+      # PH-123: o lado da cascata. O runner irmao (test:traffic-ticket-cancellation-guard) prova que o
+      # financeiro NAO cancela titulo de multa; este prova que cancelar a MULTA continua cancelando os
+      # tres titulos (orgao, motorista, NIC) e levando o ticket a CANCELLED. Sem ele, remover a terceira
+      # chamada da cascata em trafficTicketAuthority.ts passava verde.
+      - name: Traffic ticket cancellation cascade (PH-123)
+        run: npm run test:traffic-ticket-cancellation-cascade
+
       - name: Vitest suites (*.spec.ts)
         # AUTOERP-40: o Vitest foi adotado em 2026-10-06 (f2b53597) e ficou FORA do portao.
         # As suites .spec.ts passavam em 7s sem nunca proteger nada - garantia falsa, o mesmo
