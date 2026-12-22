@@ -10,6 +10,7 @@ import {
   resolveEmbeddedAuthUser,
 } from '../hooks/useAuth';
 import { createSessionAwareFetch } from './sessionExpiry';
+import { invalidateAllCache } from '../api/requestCache';
 
 interface AuthProviderProps {
   children: ReactNode;
@@ -22,6 +23,20 @@ function isViteDevelopmentRuntime(): boolean {
     };
   };
   return viteImportMeta.env?.DEV === true;
+}
+
+export async function executeLogout(
+  client: { logout: () => Promise<void> },
+  onCleared: () => void,
+): Promise<void> {
+  if (!confirmDiscardUnsavedChanges()) return;
+  clearAllUnsavedChanges();
+  try {
+    await client.logout();
+  } finally {
+    invalidateAllCache();
+    onCleared();
+  }
 }
 
 export function AuthProvider({ children }: AuthProviderProps) {
@@ -74,13 +89,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [client]);
 
   const logout = useCallback(async () => {
-    if (!confirmDiscardUnsavedChanges()) return;
-    clearAllUnsavedChanges();
-    try {
-      await client.logout();
-    } finally {
-      setUser(null);
-    }
+    await executeLogout(client, () => setUser(null));
   }, [client]);
 
   useEffect(() => {
