@@ -187,6 +187,7 @@ const testCompanyId = 'company-lgpd-test-001';
 const adminUserId = 'user-admin-001';
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json());
 
 // Injeção de autenticação para rotas internas
@@ -210,7 +211,7 @@ const address = server.address();
 assert.ok(address && typeof address === 'object', 'Integration server address unavailable');
 const baseUrl = `http://127.0.0.1:${address.port}`;
 
-async function request(path: string, options: RequestInit = {}): Promise<{ status: number; body: any }> {
+async function request(path: string, options: RequestInit = {}): Promise<{ status: number; body: any; headers: Headers }> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
@@ -223,7 +224,7 @@ async function request(path: string, options: RequestInit = {}): Promise<{ statu
   } catch {
     body = text;
   }
-  return { status: response.status, body };
+  return { status: response.status, body, headers: response.headers };
 }
 
 async function insertTestDriver(id: string, name: string, cpf: string, cnh: string): Promise<void> {
@@ -536,7 +537,28 @@ try {
   assert.equal(resAddressOnly.status, 200, 'Public form submission without health data succeeds without consent');
   console.log('✓ Public form submission without health data succeeded without requiring LGPD consent.');
 
-  console.log('✓ All 5 security and business test cases passed successfully via real HTTP routes!');
+  // 6. Rate limiter determinístico por token decrementa ratelimit-remaining mesmo com X-Forwarded-For rotativo
+  console.log('Test 6: Deterministic per-token rate limiter decrements across rotating proxy IPs...');
+  const rlTokenA = randomBytes(32).toString('hex');
+  const rlTokenB = randomBytes(32).toString('hex');
+  const rlFirst = await request(`/api/public/driver-form/${rlTokenA}`, {
+    headers: { 'x-forwarded-for': '203.0.113.10' },
+  });
+  const rlSecond = await request(`/api/public/driver-form/${rlTokenA}`, {
+    headers: { 'x-forwarded-for': '203.0.113.20' },
+  });
+  const rlOtherToken = await request(`/api/public/driver-form/${rlTokenB}`, {
+    headers: { 'x-forwarded-for': '203.0.113.10' },
+  });
+  const rem1 = Number(rlFirst.headers.get('ratelimit-remaining'));
+  const rem2 = Number(rlSecond.headers.get('ratelimit-remaining'));
+  const remOther = Number(rlOtherToken.headers.get('ratelimit-remaining'));
+  assert.equal(rem1, 29, 'First request on token A must start at 29 remaining');
+  assert.equal(rem2, 28, 'Second request on token A with different proxy IP must decrement to 28');
+  assert.equal(remOther, 29, 'Different token B must have independent bucket starting at 29');
+  console.log('✓ Deterministic per-token rate limiter verified (29 -> 28 across rotating proxy IPs).');
+
+  console.log('✓ All 6 security and business test cases passed successfully via real HTTP routes!');
   console.log('--- PH-057 + PH-059 Suite Complete ---');
 } finally {
   server.close();

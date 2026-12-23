@@ -155,19 +155,24 @@ export function registerDriverFormTokenRoutes(app: Express): void {
 
 const PUBLIC_DRIVER_FORM_ROUTES_REGISTERED = Symbol('PUBLIC_DRIVER_FORM_ROUTES_REGISTERED');
 
-const publicDriverFormGlobalRateLimiter = rateLimit({
+export const publicDriverFormGlobalRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 60,
-  standardHeaders: true,
+  standardHeaders: false,
   legacyHeaders: false,
+  keyGenerator: () => 'driver-form:global',
   message: { error: 'Muitas requisições para o formulário do motorista. Tente novamente em alguns minutos.' },
 });
 
-const publicDriverFormResourceRateLimiter = rateLimit({
+export const publicDriverFormResourceRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => {
+    const tokenStr = typeof req.params?.token === 'string' ? req.params.token.trim() : 'unknown';
+    return `driver-form:${tokenStr || 'unknown'}`;
+  },
   message: { error: 'Muitas tentativas para este formulário. Tente novamente em alguns minutos.' },
 });
 

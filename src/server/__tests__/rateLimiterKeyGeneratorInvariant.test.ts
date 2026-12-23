@@ -47,6 +47,8 @@ const REQUIRED_KNOWN_LIMITERS: Array<{ file: string; name: string }> = [
   { file: 'src/server/bootstrapRoutes.ts', name: 'bootstrapRateLimiter' },
   { file: 'src/server/contractRoutes.ts', name: 'publicContractPdfResourceRateLimiter' },
   { file: 'src/server/contractRoutes.ts', name: 'publicContractPdfGlobalRateLimiter' },
+  { file: 'src/server/driverFormTokenRoutes.ts', name: 'publicDriverFormGlobalRateLimiter' },
+  { file: 'src/server/driverFormTokenRoutes.ts', name: 'publicDriverFormResourceRateLimiter' },
 ];
 
 function collectServerSourceFiles(): string[] {
