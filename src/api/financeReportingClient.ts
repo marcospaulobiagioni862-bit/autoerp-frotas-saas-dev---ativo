@@ -45,6 +45,7 @@ function validateDREReport(value: unknown): DREReport {
 function validateVehicleProfitabilityReport(value: unknown): VehicleProfitabilityReport {
   const report = asRecord(value);
   const numericFields = [
+    'kmTraveledPeriod',
     'rentalIncome', 'kmExcessIncome', 'finesReimbursedIncome', 'otherIncome',
     'totalIncome', 'grossRevenue', 'maintenanceExpense', 'insuranceExpense',
     'trackerExpense', 'documentationExpense', 'finesCompanyExpense',
@@ -142,6 +143,28 @@ export class FinanceReportingClient {
 
     const payload = asRecord(await response.json());
     return validateVehicleProfitabilityReport(payload.report);
+  }
+
+  static async getFleetProfitability(
+    periodStart: string,
+    periodEnd: string,
+    regime: AccountingRegime
+  ): Promise<VehicleProfitabilityReport[]> {
+    const params = new URLSearchParams({ start: periodStart, end: periodEnd, regime });
+    const response = await fetch(`/api/finance/reports/fleet-profitability?${params.toString()}`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+
+    if (!response.ok) {
+      throw await erroDaApi(response, `Fleet profitability request failed (${response.status})`);
+    }
+
+    const payload = asRecord(await response.json());
+    if (!Array.isArray(payload.items)) {
+      throw new Error('Invalid fleet profitability payload');
+    }
+    return payload.items.map((item) => validateVehicleProfitabilityReport(item));
   }
 
   static async getCashFlow(periodStart: string, periodEnd: string): Promise<CashFlowReport> {

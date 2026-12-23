@@ -102,6 +102,37 @@ export class FinanceReportingClientTestRunner {
       let url = ''; let credentials: RequestCredentials | undefined;
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         url = String(input); credentials = init?.credentials;
+        return new Response(JSON.stringify({ items: [profitabilityReport] }), { status: 200 });
+      }) as typeof fetch;
+      const items = await FinanceReportingClient.getFleetProfitability('2026-01-01', '2026-12-31', AccountingRegime.CASH);
+      if (!url.includes('/api/finance/reports/fleet-profitability?') || !url.includes('regime=CASH') || credentials !== 'include' || items.length !== 1 || items[0].netProfit !== 730) {
+        throw new Error('Fleet profitability transport contract failed');
+      }
+    });
+
+    tests.push(async () => {
+      globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })) as typeof fetch;
+      let thrown: unknown; try { await FinanceReportingClient.getFleetProfitability('2026-01-01', '2026-12-31', AccountingRegime.CASH); } catch (e) { thrown = e; }
+      if (!(thrown instanceof FinanceReportingApiError) || thrown.status !== 401) throw new Error('Fleet profitability HTTP failure must fail closed');
+    });
+
+    tests.push(async () => {
+      globalThis.fetch = (async () => new Response(JSON.stringify({ items: [{ ...profitabilityReport, kmTraveledPeriod: 'bad' }] }), { status: 200 })) as typeof fetch;
+      let failed = false; try { await FinanceReportingClient.getFleetProfitability('2026-01-01', '2026-12-31', AccountingRegime.ACCRUAL); } catch { failed = true; }
+      if (!failed) throw new Error('Malformed fleet profitability must fail closed');
+    });
+
+    tests.push(async () => {
+      let body: unknown = 'not-set'; let url = '';
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => { body = init?.body; url = String(input); return new Response(JSON.stringify({ items: [profitabilityReport] }), { status: 200 }); }) as typeof fetch;
+      await FinanceReportingClient.getFleetProfitability('2026-01-01', '2026-12-31', AccountingRegime.CASH);
+      if (body !== undefined || /companyId=|userId=|userName=/.test(url)) throw new Error('Fleet profitability GET must not send browser authority');
+    });
+
+    tests.push(async () => {
+      let url = ''; let credentials: RequestCredentials | undefined;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        url = String(input); credentials = init?.credentials;
         return new Response(JSON.stringify({ report: cashFlowReport }), { status: 200 });
       }) as typeof fetch;
       const result = await FinanceReportingClient.getCashFlow('2026-06-01', '2026-06-30');

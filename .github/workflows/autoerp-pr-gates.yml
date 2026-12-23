@@ -778,6 +778,13 @@ jobs:
       - name: Traffic ticket cancellation cascade (PH-123)
         run: npm run test:traffic-ticket-cancellation-cascade
 
+      # AUTOERP-58: KM real no periodo (revenuePerKm/costPerKm via vehicle_km_records), comparativo
+      # da frota (/api/finance/reports/fleet-profitability) e limpeza da DRE em Regime de Caixa.
+      - name: Vehicle profitability KM, fleet comparative and Cash DRE regressions (AUTOERP-58)
+        run: |
+          npm run test:profitability-km-fleet
+          npm run test:vehicle-profitability-view
+
       - name: Vitest suites (*.spec.ts)
         # AUTOERP-40: o Vitest foi adotado em 2026-10-06 (f2b53597) e ficou FORA do portao.
         # As suites .spec.ts passavam em 7s sem nunca proteger nada - garantia falsa, o mesmo

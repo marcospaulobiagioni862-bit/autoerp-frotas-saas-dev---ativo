@@ -249,6 +249,15 @@ export class FinanceEngine {
     return ProfitabilityService.getVehicleProfitability(companyId, vehicleId, periodStart, periodEnd, regime);
   }
 
+  public static async getFleetProfitability(
+    companyId: string,
+    periodStart: string,
+    periodEnd: string,
+    regime: AccountingRegime = AccountingRegime.CASH
+  ): Promise<VehicleProfitabilityReport[]> {
+    return ProfitabilityService.getFleetProfitability(companyId, periodStart, periodEnd, regime);
+  }
+
   // 11. NIC Penalties
   public static async processNICPenalty(
     ticketId: string,

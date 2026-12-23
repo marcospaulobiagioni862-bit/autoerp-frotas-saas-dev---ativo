@@ -52,6 +52,7 @@ export interface ITransactionVehicleRepository {
 
 export interface ITransactionKmRecordRepository {
   findByVehicleIdForCompany(companyId: string, vehicleId: string): Promise<KmRecord[]>;
+  findAllByCompany?(companyId: string): Promise<KmRecord[]>;
   create(item: KmRecord): Promise<KmRecord>;
 }
 

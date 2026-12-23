@@ -339,6 +339,13 @@ export class PostgresKmRecordRepository {
     return rows.map((row: any) => this.map(row));
   }
 
+  async findAllByCompany(companyId: string): Promise<KmRecord[]> {
+    const rows = await this.tx.select().from(vehicleKmRecords)
+      .where(eq(vehicleKmRecords.companyId, companyId))
+      .orderBy(desc(vehicleKmRecords.createdAt), desc(vehicleKmRecords.id));
+    return rows.map((row: any) => this.map(row));
+  }
+
   async create(item: KmRecord): Promise<KmRecord> {
     const rows = await this.tx.insert(vehicleKmRecords).values({
       id: item.id,

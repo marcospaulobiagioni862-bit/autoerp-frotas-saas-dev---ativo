@@ -10,6 +10,7 @@
     "test:currency-mask": "tsx src/shared/utils/__tests__/currencyMaskTestRunner.ts",
     "test:v2-settlement-ui": "tsx src/components/modals/__tests__/settlementUiRegression.tsx",
     "test:dre": "tsx src/domain/finance/__tests__/dreExpenseCompositionTestRunner.ts && tsx src/domain/finance/__tests__/dreEvidenceBreakdownTestRunner.ts && tsx src/domain/finance/__tests__/drePayableAdjustmentsTestRunner.ts",
+    "test:profitability-km-fleet": "ALLOW_EPHEMERAL_PGLITE=true tsx src/domain/finance/__tests__/profitabilityKmAndFleetRegression.ts",
     "test:contract-signature-effective": "tsx src/server/__tests__/contractSignatureEffectiveLocalRunner.ts ./contractSignatureEffectiveRegression.ts",
     "test:v2-contract-core": "tsx src/domain/contracts/__tests__/v2ContractEffectivePeriodRegression.ts",
     "dev": "tsx server.ts",

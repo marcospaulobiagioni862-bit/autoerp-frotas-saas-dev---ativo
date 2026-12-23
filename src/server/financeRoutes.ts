@@ -78,6 +78,21 @@ function sendFinanceCommandError(res: Response, error: unknown): void {
   res.status(400).json({ error: 'Invalid finance command' });
 }
 
+function parseFinanceReportQuery(req: Request): { periodStart: string; periodEnd: string; regime: AccountingRegime } | null {
+  const periodStart = typeof req.query.start === 'string' ? req.query.start : '';
+  const periodEnd = typeof req.query.end === 'string' ? req.query.end : '';
+  const regime = req.query.regime === AccountingRegime.CASH
+    ? AccountingRegime.CASH
+    : req.query.regime === AccountingRegime.ACCRUAL
+      ? AccountingRegime.ACCRUAL
+      : null;
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  if (!datePattern.test(periodStart) || !datePattern.test(periodEnd) || periodStart > periodEnd || !regime) {
+    return null;
+  }
+  return { periodStart, periodEnd, regime };
+}
+
 export function registerFinanceRoutes(app: Express): void {
   FinanceEngine.uowRunner = UnitOfWork.run;
 
@@ -122,16 +137,8 @@ export function registerFinanceRoutes(app: Express): void {
     const principal = requireFinancePrincipal(req, res, 'VIEW_FINANCE');
     if (!principal) return;
 
-    const periodStart = typeof req.query.start === 'string' ? req.query.start : '';
-    const periodEnd = typeof req.query.end === 'string' ? req.query.end : '';
-    const regime = req.query.regime === AccountingRegime.CASH
-      ? AccountingRegime.CASH
-      : req.query.regime === AccountingRegime.ACCRUAL
-        ? AccountingRegime.ACCRUAL
-        : null;
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-
-    if (!datePattern.test(periodStart) || !datePattern.test(periodEnd) || periodStart > periodEnd || !regime) {
+    const query = parseFinanceReportQuery(req);
+    if (!query) {
       res.status(400).json({ error: 'Invalid DRE report parameters' });
       return;
     }
@@ -140,9 +147,9 @@ export function registerFinanceRoutes(app: Express): void {
       const report = await UnitOfWork.run(principal.companyId, async (txContext) =>
         await DREService.getDREReport(
           principal.companyId,
-          periodStart,
-          periodEnd,
-          regime,
+          query.periodStart,
+          query.periodEnd,
+          query.regime,
           txContext
         )
       );
@@ -158,16 +165,8 @@ export function registerFinanceRoutes(app: Express): void {
     if (!principal) return;
 
     const vehicleId = typeof req.query.vehicleId === 'string' ? req.query.vehicleId.trim() : '';
-    const periodStart = typeof req.query.start === 'string' ? req.query.start : '';
-    const periodEnd = typeof req.query.end === 'string' ? req.query.end : '';
-    const regime = req.query.regime === AccountingRegime.CASH
-      ? AccountingRegime.CASH
-      : req.query.regime === AccountingRegime.ACCRUAL
-        ? AccountingRegime.ACCRUAL
-        : null;
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-
-    if (!vehicleId || !datePattern.test(periodStart) || !datePattern.test(periodEnd) || periodStart > periodEnd || !regime) {
+    const query = parseFinanceReportQuery(req);
+    if (!vehicleId || !query) {
       res.status(400).json({ error: 'Invalid vehicle profitability parameters' });
       return;
     }
@@ -177,13 +176,40 @@ export function registerFinanceRoutes(app: Express): void {
         await ProfitabilityService.getVehicleProfitability(
           principal.companyId,
           vehicleId,
-          periodStart,
-          periodEnd,
-          regime,
+          query.periodStart,
+          query.periodEnd,
+          query.regime,
           txContext
         )
       );
       res.json({ report });
+    } catch (error) {
+      sendFinanceCommandError(res, error);
+    }
+  });
+
+  // SECURITY-2G7B3: fleet profitability comparative summary is server-authoritative.
+  app.get('/api/finance/reports/fleet-profitability', async (req: Request, res: Response) => {
+    const principal = requireFinancePrincipal(req, res, 'VIEW_FINANCE');
+    if (!principal) return;
+
+    const query = parseFinanceReportQuery(req);
+    if (!query) {
+      res.status(400).json({ error: 'Invalid fleet profitability parameters' });
+      return;
+    }
+
+    try {
+      const items = await UnitOfWork.run(principal.companyId, async (txContext) =>
+        await ProfitabilityService.getFleetProfitability(
+          principal.companyId,
+          query.periodStart,
+          query.periodEnd,
+          query.regime,
+          txContext
+        )
+      );
+      res.json({ items });
     } catch (error) {
       sendFinanceCommandError(res, error);
     }
