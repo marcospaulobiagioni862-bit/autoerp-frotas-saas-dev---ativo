@@ -27,6 +27,7 @@ import {
   RecurringFrequency,
 } from '../../../types/enums';
 import { seedAutoERPTestData } from '../../../persistence/seed/seedData';
+import type { ITransactionContext } from '../ITransactionContext';
 import {
   AccountReceivableRepository,
   ContractRepository,
@@ -36,6 +37,8 @@ import {
   AuditLogRepository,
   FinancialAccountRepository,
   FinancialTransactionRepository,
+  FinancialCategoryRepository,
+  FinancialPeriodRepository,
 } from '../../../persistence/repositories/localRepositories';
 import { generateUUID } from '../../../shared/utils/uuid';
 import { AuditLogger } from '../../../shared/utils/auditLogger';
@@ -88,6 +91,55 @@ export class FinanceTestRunner {
     let sharedPayId = '';
     let sharedDepositId = '';
 
+    const localReceivableRepo = new AccountReceivableRepository();
+    const localContractRepo = new ContractRepository();
+    const localAuditRepo = new AuditLogRepository();
+    const localPeriodRepo = new FinancialPeriodRepository();
+    const localCategoryRepo = new FinancialCategoryRepository();
+
+    const defaultRentContract = await localContractRepo.create({
+      id: 'cnt-finance-runner-active',
+      companyId,
+      contractNumber: 'CNT-FIN-RUNNER-01',
+      vehicleId: 'veh-1',
+      driverId: 'drv-1',
+      status: ContractStatus.ACTIVE,
+      rentalAmount: 700,
+      billingPeriodicity: RecurringFrequency.WEEKLY,
+      securityDepositAmount: 1000,
+      franchiseKm: 1500,
+      excessKmRate: 0.5,
+      isArchived: false,
+      startDate: '2026-07-01',
+      endDate: '2027-07-01',
+      createdAt: '2026-07-01T00:00:00.000Z',
+      updatedAt: '2026-07-01T00:00:00.000Z',
+    });
+
+    const localTxContext = {
+      getReceivableRepo: () => localReceivableRepo,
+      getAuditLogRepo: () => localAuditRepo,
+      getFinancialPeriodRepo: () => localPeriodRepo,
+      getUserRepo: () => ({
+        findById: async (id: string) => ({ id, companyId, name: userName, role: 'ADMIN', active: true }),
+      }),
+      getContractRepo: () => ({
+        findById: (id: string) => localContractRepo.findById(id),
+        findByIdForCompany: (cId: string, id: string) => localContractRepo.findByIdForCompany(id, cId),
+        findByIdForCompanyWithLock: (cId: string, id: string) => localContractRepo.findByIdForCompany(id, cId),
+      }),
+      getRawTransaction: () => ({
+        execute: async (query: any) => {
+          const chunks = Array.isArray(query?.queryChunks) ? query.queryChunks : [];
+          const params = chunks.filter((c: any) => typeof c === 'string');
+          const allCats = await localCategoryRepo.findAllForCompany(companyId);
+          const catId = params.find((p: any) => typeof p === 'string' && p !== companyId);
+          const matched = allCats.filter((c) => c.id === catId).slice(0, 1);
+          return { rows: matched };
+        },
+      }),
+    } as unknown as ITransactionContext;
+
     // ==========================================
     // 36 MANDATED TEST SCENARIOS
     // ==========================================
@@ -96,7 +148,8 @@ export class FinanceTestRunner {
     await test(1, '01. Criar AccountReceivable', async () => {
       const created = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-req-01',
         categoryId: defaultCategory,
         description: 'Aluguel Semanal T1',
@@ -104,7 +157,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-15',
         userId,
         userName,
-      });
+      }, localTxContext);
       if (created.length > 0 && created[0].originalAmount === 700) {
         sharedRecId = created[0].id;
         return { passed: true, message: `AccountReceivable criada com sucesso (ID: ${sharedRecId})`, details: created[0] };
@@ -138,7 +191,8 @@ export class FinanceTestRunner {
     await test(3, '03. Registrar Receipt integral', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-full-receipt',
         categoryId: defaultCategory,
         description: 'Aluguel Integral',
@@ -146,7 +200,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-15',
         userId,
         userName,
-      });
+      }, localTxContext);
       const res = await FinanceEngine.registerReceipt({
         companyId,
         obligationId: rec[0].id,
@@ -260,7 +314,8 @@ export class FinanceTestRunner {
     await test(8, '08. Atualizar corretamente o status PARTIALLY_SETTLED', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-part-status',
         categoryId: defaultCategory,
         description: 'Teste Status Parcial',
@@ -268,7 +323,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-20',
         userId,
         userName,
-      });
+      }, localTxContext);
       const res = await FinanceEngine.registerReceipt({
         companyId,
         obligationId: rec[0].id,
@@ -289,7 +344,8 @@ export class FinanceTestRunner {
     await test(9, '09. Atualizar corretamente o status SETTLED', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-settled-status',
         categoryId: defaultCategory,
         description: 'Teste Status Liquidado',
@@ -297,7 +353,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-20',
         userId,
         userName,
-      });
+      }, localTxContext);
       const res = await FinanceEngine.registerReceipt({
         companyId,
         obligationId: rec[0].id,
@@ -318,7 +374,8 @@ export class FinanceTestRunner {
     await test(10, '10. Calcular juros', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-interest-test',
         categoryId: defaultCategory,
         description: 'Teste Juros',
@@ -326,7 +383,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-01',
         userId,
         userName,
-      });
+      }, localTxContext);
       const res = await FinanceEngine.registerReceipt({
         companyId,
         obligationId: rec[0].id,
@@ -348,7 +405,8 @@ export class FinanceTestRunner {
     await test(11, '11. Calcular multa', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-fine-test',
         categoryId: defaultCategory,
         description: 'Teste Multa',
@@ -356,7 +414,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-01',
         userId,
         userName,
-      });
+      }, localTxContext);
       const res = await FinanceEngine.registerReceipt({
         companyId,
         obligationId: rec[0].id,
@@ -378,7 +436,8 @@ export class FinanceTestRunner {
     await test(12, '12. Aplicar desconto', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-discount-test',
         categoryId: defaultCategory,
         description: 'Teste Desconto',
@@ -386,7 +445,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-20',
         userId,
         userName,
-      });
+      }, localTxContext);
       const res = await FinanceEngine.registerReceipt({
         companyId,
         obligationId: rec[0].id,
@@ -408,7 +467,8 @@ export class FinanceTestRunner {
     await test(13, '13. Fazer estorno total', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-estorno-tot',
         categoryId: defaultCategory,
         description: 'Estorno Total',
@@ -416,7 +476,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-15',
         userId,
         userName,
-      });
+      }, localTxContext);
       const receiptRes = await FinanceEngine.registerReceipt({
         companyId,
         obligationId: rec[0].id,
@@ -447,7 +507,8 @@ export class FinanceTestRunner {
     await test(14, '14. Fazer estorno parcial', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-estorno-parc',
         categoryId: defaultCategory,
         description: 'Estorno Parcial',
@@ -455,7 +516,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-15',
         userId,
         userName,
-      });
+      }, localTxContext);
       const receiptRes = await FinanceEngine.registerReceipt({
         companyId,
         obligationId: rec[0].id,
@@ -526,7 +587,7 @@ export class FinanceTestRunner {
       const receivableRepo = new AccountReceivableRepository();
       const damageReceivable = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.MANUAL,
         originId: 'damage-compensation-17',
         categoryId: defaultCategory,
         description: 'Avaria em para-choque',
@@ -534,7 +595,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-30',
         userId,
         userName,
-      });
+      }, localTxContext);
 
       const res = await FinanceEngine.compensateSecurityDeposit(
         companyId,
@@ -641,7 +702,8 @@ export class FinanceTestRunner {
     await test(20, '20. Gerar cobrança recorrente semanal', async () => {
       const created = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-weekly-01',
         categoryId: defaultCategory,
         description: 'Aluguel Semanal Recorrente',
@@ -651,7 +713,7 @@ export class FinanceTestRunner {
         recurrenceDaysInterval: 7,
         userId,
         userName,
-      });
+      }, localTxContext);
       if (created.length === 4 && created[1].dueDate === '2026-08-17') {
         return { passed: true, message: '4 parcelas semanais geradas com intervalo de 7 dias.', details: created };
       }
@@ -662,7 +724,8 @@ export class FinanceTestRunner {
     await test(21, '21. Gerar cobrança recorrente mensal', async () => {
       const created = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-monthly-01',
         categoryId: defaultCategory,
         description: 'Aluguel Mensal Recorrente',
@@ -671,7 +734,7 @@ export class FinanceTestRunner {
         installmentsCount: 3,
         userId,
         userName,
-      });
+      }, localTxContext);
       if (created.length === 3 && created[0].originalAmount === 1000) {
         return { passed: true, message: '3 parcelas mensais geradas com sucesso.', details: created };
       }
@@ -682,7 +745,8 @@ export class FinanceTestRunner {
     await test(22, '22. Executar geração recorrente duas vezes e validar idempotência', async () => {
       const run1 = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-idempotency-check',
         categoryId: defaultCategory,
         description: 'Cobrança Idempotente',
@@ -691,11 +755,12 @@ export class FinanceTestRunner {
         installmentsCount: 2,
         userId,
         userName,
-      });
+      }, localTxContext);
 
       const run2 = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-idempotency-check',
         categoryId: defaultCategory,
         description: 'Cobrança Idempotente T2',
@@ -704,7 +769,7 @@ export class FinanceTestRunner {
         installmentsCount: 2,
         userId,
         userName,
-      });
+      }, localTxContext);
 
       if (run1[0].id === run2[0].id && run1[1].id === run2[1].id) {
         return { passed: true, message: 'Segunda execução retornou exatamente as instâncias existentes sem criar duplicatas.', details: run2 };
@@ -976,7 +1041,8 @@ export class FinanceTestRunner {
     await test(33, '33. Renegociar obrigação financeira preservando o título original e o histórico', async () => {
       const rec1 = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-reneg-old-1',
         categoryId: defaultCategory,
         description: 'Título Antigo Atrasado 1',
@@ -984,10 +1050,11 @@ export class FinanceTestRunner {
         dueDate: '2026-07-01',
         userId,
         userName,
-      });
+      }, localTxContext);
       const rec2 = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-reneg-old-2',
         categoryId: defaultCategory,
         description: 'Título Antigo Atrasado 2',
@@ -995,7 +1062,7 @@ export class FinanceTestRunner {
         dueDate: '2026-07-15',
         userId,
         userName,
-      });
+      }, localTxContext);
 
       const renegResult = await FinanceEngine.renegociate({
         companyId,
@@ -1020,7 +1087,8 @@ export class FinanceTestRunner {
     await test(34, '34. Registrar recebimento via PIX em conta bancária e recebimento em dinheiro no Caixa', async () => {
       const recPix = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-pix-test',
         categoryId: defaultCategory,
         description: 'Aluguel via PIX',
@@ -1028,10 +1096,11 @@ export class FinanceTestRunner {
         dueDate: '2026-08-10',
         userId,
         userName,
-      });
+      }, localTxContext);
       const recCash = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-cash-test',
         categoryId: defaultCategory,
         description: 'Aluguel em Dinheiro',
@@ -1039,7 +1108,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-10',
         userId,
         userName,
-      });
+      }, localTxContext);
 
       const resPix = await FinanceEngine.registerReceipt({
         companyId,
@@ -1194,14 +1263,31 @@ export class FinanceTestRunner {
         updatedAt: new Date().toISOString(),
       });
 
-      // Verify no AccountReceivable was generated for this draft contract
-      const recRepo = new AccountReceivableRepository();
-      const existingRecs = await recRepo.findByContractId(contract.id);
-
-      if (contract.status === ContractStatus.DRAFT && existingRecs.length === 0) {
-        return { passed: true, message: 'Contrato em rascunho (DRAFT) verificado. Cobrança automática bloqueada.', details: contract };
+      let blockedMsg = '';
+      try {
+        await FinanceEngine.createReceivable({
+          companyId,
+          originType: OriginType.CONTRACT_RENT,
+          originId: contract.id,
+          categoryId: defaultCategory,
+          description: 'Aluguel Rascunho',
+          totalAmount: 500,
+          dueDate: '2026-08-15',
+          userId,
+          userName,
+        }, localTxContext);
+      } catch (err: any) {
+        blockedMsg = err?.message || String(err);
       }
-      return { passed: false, message: 'Falha no teste A: cobranças encontradas para contrato DRAFT' };
+      const existingRecs = await localReceivableRepo.findByContractId(contract.id);
+      if (
+        contract.status === ContractStatus.DRAFT &&
+        existingRecs.length === 0 &&
+        blockedMsg.includes('Autoridade contratual indisponível para cobrança de aluguel')
+      ) {
+        return { passed: true, message: `Contrato DRAFT bloqueado pelo motor: "${blockedMsg}"`, details: contract };
+      }
+      return { passed: false, message: `Falha no teste A: cobranca nao bloqueada (msg=${blockedMsg}, recs=${existingRecs.length})` };
     });
 
     // B. AWAITING_SIGNATURE não gera AccountReceivable automática
@@ -1252,7 +1338,7 @@ export class FinanceTestRunner {
 
       const recs = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
         originId: contract.id,
         contractId: contract.id,
         driverId: contract.driverId,
@@ -1263,7 +1349,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-17',
         userId,
         userName,
-      });
+      }, localTxContext);
 
       if (contract.status === ContractStatus.ACTIVE && recs.length > 0 && recs[0].originalAmount === 700) {
         return { passed: true, message: 'Contrato ACTIVE gerou AccountReceivable conforme regra recorrente com sucesso.', details: recs[0] };
@@ -1363,14 +1449,37 @@ export class FinanceTestRunner {
         excessKmRate: 0.5,
         isArchived: false,
         startDate: '2026-01-01',
+        endDate: '2026-06-30',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
 
-      if (contract.status === ContractStatus.CLOSED) {
-        return { passed: true, message: 'Contrato encerrado (CLOSED) impede geração de cobranças com data posterior.', details: contract };
+      let rejectedMsg = '';
+      try {
+        await FinanceEngine.createReceivable({
+          companyId,
+          originType: OriginType.CONTRACT_RENT,
+          originId: contract.id,
+          contractId: contract.id,
+          categoryId: defaultCategory,
+          description: 'Cobrança após encerramento',
+          totalAmount: 500,
+          dueDate: '2026-07-15',
+          competenceDate: '2026-07-15',
+          userId,
+          userName,
+        }, localTxContext);
+      } catch (err: any) {
+        rejectedMsg = err?.message || String(err);
       }
-      return { passed: false, message: 'Falha no teste F' };
+
+      if (
+        contract.status === ContractStatus.CLOSED &&
+        rejectedMsg.includes('Período contratual inválido para cobrança')
+      ) {
+        return { passed: true, message: `Contrato CLOSED bloqueou cobrança fora da vigência: "${rejectedMsg}"`, details: contract };
+      }
+      return { passed: false, message: `Falha no teste F: esperado bloqueio de periodo, obtido "${rejectedMsg}"` };
     });
 
     // ==========================================
@@ -1382,7 +1491,8 @@ export class FinanceTestRunner {
     await test('C1', 'C1. Cancelamento normal de AccountReceivable pendente', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-cancel-normal',
         categoryId: defaultCategory,
         description: 'Título para Cancelamento Normal',
@@ -1390,7 +1500,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-30',
         userId,
         userName,
-      });
+      }, localTxContext);
       cancelTargetId = rec[0].id;
 
       const cancelled = await FinanceEngine.cancelReceivable(
@@ -1411,7 +1521,8 @@ export class FinanceTestRunner {
     await test('C2', 'C2. Bloqueio de cancelamento com recebimentos efetuados', async () => {
       const rec = await FinanceEngine.createReceivable({
         companyId,
-        originType: OriginType.ADMINISTRATIVE,
+        originType: OriginType.CONTRACT_RENT,
+        contractId: defaultRentContract.id,
         originId: 'cnt-cancel-part-paid',
         categoryId: defaultCategory,
         description: 'Título Pago Parcialmente',
@@ -1419,7 +1530,7 @@ export class FinanceTestRunner {
         dueDate: '2026-08-30',
         userId,
         userName,
-      });
+      }, localTxContext);
 
       await FinanceEngine.registerReceipt({
         companyId,

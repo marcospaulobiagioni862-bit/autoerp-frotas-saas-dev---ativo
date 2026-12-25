@@ -58,7 +58,16 @@ export class FinanceEngine {
   }
 
   // 1. Receivables
-  public static async createReceivable(params: CreateReceivableParams): Promise<AccountReceivable[]> {
+  public static async createReceivable(
+    params: CreateReceivableParams,
+    txContext?: ITransactionContext
+  ): Promise<AccountReceivable[]> {
+    if (txContext) {
+      return ReceivableService.create(params, txContext);
+    }
+    if (this.uowRunner) {
+      return this.uowRunner(params.companyId, async (tx) => ReceivableService.create(params, tx));
+    }
     return ReceivableService.create(params);
   }
 
