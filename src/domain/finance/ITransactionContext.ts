@@ -52,6 +52,7 @@ export interface ITransactionVehicleRepository {
 
 export interface ITransactionKmRecordRepository {
   findByVehicleIdForCompany(companyId: string, vehicleId: string): Promise<KmRecord[]>;
+  findAllByCompany?(companyId: string): Promise<KmRecord[]>;
   create(item: KmRecord): Promise<KmRecord>;
 }
 
@@ -97,7 +98,12 @@ export interface ITransactionAuditLogRepository {
 export interface ITransactionAttachmentRepository {
   findByIdForCompany(companyId: string, id: string): Promise<FileAttachment | null>;
   findAllByCompany(companyId: string): Promise<FileAttachment[]>;
+  findAllPaged?(
+    companyId: string,
+    options: { limit: number; offset: number; entityType?: string; entityId?: string }
+  ): Promise<{ items: FileAttachment[]; total: number }>;
   findByEntity(companyId: string, entityType: string, entityId: string): Promise<FileAttachment[]>;
+  findEntityGallery(companyId: string, entityType: 'Vehicle' | 'Driver', entityId: string): Promise<FileAttachment[]>;
   create(item: FileAttachment): Promise<FileAttachment>;
   updateForCompany(
     companyId: string,
@@ -185,6 +191,8 @@ export interface ITransactionContractRepository {
   findByNumber(companyId: string, contractNumber: string): Promise<Contract | null>;
   findActiveByVehicle(companyId: string, vehicleId: string, excludeContractId?: string): Promise<Contract | null>;
   findActiveByDriver(companyId: string, driverId: string, excludeContractId?: string): Promise<Contract | null>;
+  findBlockingByVehicle(companyId: string, vehicleId: string, excludeContractId?: string): Promise<Contract | null>;
+  findBlockingByDriver(companyId: string, driverId: string, excludeContractId?: string): Promise<Contract | null>;
   create(item: Contract): Promise<Contract>;
   updateForCompany(companyId: string, id: string, item: Partial<Contract>): Promise<Contract | null>;
 }
@@ -223,11 +231,17 @@ export interface ITransactionContractArtifactRepository {
 export type TrustedSystemActor = 'RECURRING';
 
 export interface ITransactionContext {
+  findSettlementComposition?(transactionId: string): Promise<import('./settlementComposition').SettlementComposition | null>;
+  /** Grava a composicao de baixa na tabela propria. Idempotente por (empresa, transacao). */
+  saveSettlementComposition?(composition: import('./settlementComposition').SettlementComposition): Promise<void>;
+  /** Latest active receipt date for a receivable; used as the next daily-interest period start. */
+  findLastReceivableSettlementDate?(obligationId: string): Promise<string | null>;
   getDriverRepo(): ITransactionDriverRepository;
   getVehicleRepo(): ITransactionVehicleRepository;
   getKmRecordRepo(): ITransactionKmRecordRepository;
   getReceivableRepo(): ITransactionReceivableRepository;
   getPayableRepo(): ITransactionPayableRepository;
+  getFinancialCategories?(): Promise<import('../../types/entities').FinancialCategory[]>;
   getTransactionRepo(): ITransactionFinancialTransactionRepository;
   getAccountRepo(): ITransactionFinancialAccountRepository;
   getPaymentMethodRepo?(): ITransactionPaymentMethodRepository;
@@ -246,6 +260,8 @@ export interface ITransactionContext {
   findReceivableByIdWithLock?(id: string): Promise<AccountReceivable | null>;
   /** Server-only settlement capability: tenant-scoped row lock for Accounts Payable. */
   findPayableByIdWithLock?(id: string): Promise<AccountPayable | null>;
+  /** Tenant-scoped row locks on earlier installments, ordered before settlement. */
+  findPreviousPayableInstallmentsForUpdate?(groupId: string, installmentNumber: number): Promise<AccountPayable[]>;
   /** Server-only settlement/reversal capability: tenant-scoped row lock for Financial Accounts. */
   findFinancialAccountByIdWithLock?(id: string): Promise<FinancialAccount | null>;
   /** Server-only reversal capability: tenant-scoped row lock for the original Financial Transaction. */

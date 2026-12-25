@@ -3,10 +3,43 @@ import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_VIDEO_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+
+export class ForbiddenProductionRetentionError extends Error {
+  constructor(prefix: string) {
+    super(`FORBIDDEN_PRODUCTION_PREFIX: Rotinas de limpeza/retenção em staging não podem tocar em prefixos de produção ("${prefix}").`);
+    this.name = 'ForbiddenProductionRetentionError';
+  }
+}
+
+/**
+ * Trava Obrigatória de Retenção e Expurgo (PH-055):
+ * Em staging/desenvolvimento, qualquer operação de limpeza ou expurgo deve ser estritamente escopada
+ * a prefixos de staging (ex: "staging-company-001/").
+ * Bloqueia expressamente qualquer prefixo que pertença ou aponte para produção ("prod-company-001/").
+ */
+export function assertRetentionPrefixScope(prefix: string): void {
+  const normalized = String(prefix || '').trim().toLowerCase();
+  if (normalized.startsWith('prod-') || normalized.includes('/prod-') || normalized.startsWith('prod/')) {
+    throw new ForbiddenProductionRetentionError(prefix);
+  }
+}
 
 export class AttachmentStorageUnavailableError extends Error {}
 export class AttachmentStorageValidationError extends Error {}
 export class AttachmentStorageNotFoundError extends Error {}
+export class AttachmentStorageProviderUnconfiguredError extends Error {
+  constructor(public readonly provider: string) {
+    super(`O provedor de armazenamento ${provider} não está configurado neste ambiente.`);
+    this.name = 'AttachmentStorageProviderUnconfiguredError';
+  }
+}
+export class AttachmentStorageLegacyContentError extends Error {
+  constructor() {
+    super('Este registro é um anexo legado e não possui conteúdo persistido no servidor.');
+    this.name = 'AttachmentStorageLegacyContentError';
+  }
+}
 
 export type AttachmentStorageProvider = 'SERVER_FS' | 'R2';
 
@@ -72,6 +105,14 @@ function resolvedFile(root: string, storageKey: string): string {
   return filePath;
 }
 
+function readableRoots(): string[] {
+  const root = configuredRoot();
+  const compatibilityRoot = path.basename(root).toLowerCase() === 'attachments'
+    ? path.dirname(root)
+    : path.join(root, 'attachments');
+  return Array.from(new Set([root, path.resolve(compatibilityRoot)]));
+}
+
 export interface StoredAttachmentBytes {
   storageKey: string;
   checksum: string;
@@ -82,9 +123,11 @@ export interface AttachmentByteStorage {
   readonly provider: AttachmentStorageProvider;
   getConfiguration(): AttachmentStorageConfiguration;
   write(companyId: string, attachmentId: string, bytes: Buffer): Promise<StoredAttachmentBytes>;
-  read(companyId: string, storageKey: string): Promise<Buffer>;
-  remove(companyId: string, storageKey: string): Promise<void>;
-  exists(companyId: string, storageKey: string): Promise<boolean>;
+  read(companyId: string, storageKey: string, preferredProvider?: AttachmentStorageProvider): Promise<Buffer>;
+  remove(companyId: string, storageKey: string, preferredProvider?: AttachmentStorageProvider): Promise<void>;
+  exists(companyId: string, storageKey: string, preferredProvider?: AttachmentStorageProvider): Promise<boolean>;
+  isProviderConfigured?(provider: AttachmentStorageProvider): boolean;
+  getDriver?(provider: AttachmentStorageProvider): AttachmentByteStorage | undefined;
 }
 
 export class ServerAttachmentStorage implements AttachmentByteStorage {
@@ -98,7 +141,7 @@ export class ServerAttachmentStorage implements AttachmentByteStorage {
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
       throw new AttachmentStorageValidationError('Attachment content is empty');
     }
-    if (bytes.length > MAX_ATTACHMENT_BYTES) {
+    if (bytes.length > MAX_VIDEO_ATTACHMENT_BYTES) {
       throw new AttachmentStorageValidationError('Attachment exceeds maximum size');
     }
 
@@ -137,31 +180,149 @@ export class ServerAttachmentStorage implements AttachmentByteStorage {
   async read(companyId: string, storageKey: string): Promise<Buffer> {
     const company = safeSegment(companyId, 'companyId');
     if (!storageKey.startsWith(`${company}/`)) throw new AttachmentStorageNotFoundError('Attachment not found');
-    const filePath = resolvedFile(configuredRoot(), storageKey);
-    try {
-      return await readFile(filePath);
-    } catch (error: any) {
-      if (error?.code === 'ENOENT') throw new AttachmentStorageNotFoundError('Attachment content not found');
-      throw error;
+    for (const root of readableRoots()) {
+      try {
+        return await readFile(resolvedFile(root, storageKey));
+      } catch (error: any) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
     }
+    throw new AttachmentStorageNotFoundError('Attachment content not found');
   }
 
   async remove(companyId: string, storageKey: string): Promise<void> {
     const company = safeSegment(companyId, 'companyId');
     if (!storageKey.startsWith(`${company}/`)) throw new AttachmentStorageValidationError('Invalid storage ownership');
-    const filePath = resolvedFile(configuredRoot(), storageKey);
-    await rm(filePath, { force: true });
+    await Promise.all(readableRoots().map((root) => rm(resolvedFile(root, storageKey), { force: true })));
   }
 
   async exists(companyId: string, storageKey: string): Promise<boolean> {
     const company = safeSegment(companyId, 'companyId');
     if (!storageKey.startsWith(`${company}/`)) return false;
-    try {
-      const info = await stat(resolvedFile(configuredRoot(), storageKey));
-      return info.isFile();
-    } catch (error: any) {
-      if (error?.code === 'ENOENT') return false;
-      throw error;
+    for (const root of readableRoots()) {
+      try {
+        const info = await stat(resolvedFile(root, storageKey));
+        if (info.isFile()) return true;
+      } catch (error: any) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+    }
+    return false;
+  }
+}
+
+export class MultiProviderAttachmentStorage implements AttachmentByteStorage {
+  readonly provider: AttachmentStorageProvider;
+
+  constructor(
+    private readonly primaryDriver: AttachmentByteStorage,
+    private readonly drivers: Map<AttachmentStorageProvider, AttachmentByteStorage> = new Map(),
+  ) {
+    this.provider = primaryDriver.provider;
+    if (!this.drivers.has(primaryDriver.provider)) {
+      this.drivers.set(primaryDriver.provider, primaryDriver);
+    }
+  }
+
+  registerDriver(driver: AttachmentByteStorage): void {
+    this.drivers.set(driver.provider, driver);
+  }
+
+  getDriver(provider: AttachmentStorageProvider): AttachmentByteStorage | undefined {
+    return this.drivers.get(provider);
+  }
+
+  isProviderConfigured(provider: AttachmentStorageProvider): boolean {
+    const driver = this.drivers.get(provider);
+    if (!driver) return false;
+    return driver.getConfiguration().configured;
+  }
+
+  getConfiguration(): AttachmentStorageConfiguration {
+    return this.primaryDriver.getConfiguration();
+  }
+
+  async write(companyId: string, attachmentId: string, bytes: Buffer): Promise<StoredAttachmentBytes> {
+    return this.primaryDriver.write(companyId, attachmentId, bytes);
+  }
+
+  async read(companyId: string, storageKey: string, preferredProvider?: AttachmentStorageProvider): Promise<Buffer> {
+    if (preferredProvider) {
+      if (preferredProvider === ('LEGACY_BROWSER' as any)) {
+        throw new AttachmentStorageLegacyContentError();
+      }
+      const driver = this.drivers.get(preferredProvider);
+      if (!driver || !driver.getConfiguration().configured) {
+        throw new AttachmentStorageProviderUnconfiguredError(preferredProvider);
+      }
+      return driver.read(companyId, storageKey);
+    }
+
+    if (this.primaryDriver.getConfiguration().configured) {
+      try {
+        if (await this.primaryDriver.exists(companyId, storageKey)) {
+          return await this.primaryDriver.read(companyId, storageKey);
+        }
+      } catch (error) {
+        if (!(error instanceof AttachmentStorageNotFoundError)) {
+          // Ignora falha transitória do primário e tenta os demais drivers
+        }
+      }
+    }
+
+    for (const [providerName, driver] of this.drivers.entries()) {
+      if (providerName === this.primaryDriver.provider) continue;
+      if (!driver.getConfiguration().configured) continue;
+      try {
+        if (await driver.exists(companyId, storageKey)) {
+          return await driver.read(companyId, storageKey);
+        }
+      } catch {
+        // Tenta o próximo driver
+      }
+    }
+
+    throw new AttachmentStorageNotFoundError('Attachment content not found');
+  }
+
+  async exists(companyId: string, storageKey: string, preferredProvider?: AttachmentStorageProvider): Promise<boolean> {
+    if (preferredProvider) {
+      if (preferredProvider === ('LEGACY_BROWSER' as any)) return false;
+      const driver = this.drivers.get(preferredProvider);
+      if (!driver || !driver.getConfiguration().configured) return false;
+      return driver.exists(companyId, storageKey);
+    }
+
+    if (this.primaryDriver.getConfiguration().configured) {
+      try {
+        if (await this.primaryDriver.exists(companyId, storageKey)) return true;
+      } catch {
+        // Tenta os demais
+      }
+    }
+
+    for (const [providerName, driver] of this.drivers.entries()) {
+      if (providerName === this.primaryDriver.provider) continue;
+      if (!driver.getConfiguration().configured) continue;
+      try {
+        if (await driver.exists(companyId, storageKey)) return true;
+      } catch {
+        // Segue
+      }
+    }
+    return false;
+  }
+
+  async remove(companyId: string, storageKey: string, preferredProvider?: AttachmentStorageProvider): Promise<void> {
+    if (preferredProvider) {
+      const driver = this.drivers.get(preferredProvider);
+      if (driver && driver.getConfiguration().configured) {
+        await driver.remove(companyId, storageKey);
+        return;
+      }
+    }
+    if (this.primaryDriver.getConfiguration().configured) {
+      await this.primaryDriver.remove(companyId, storageKey);
     }
   }
 }

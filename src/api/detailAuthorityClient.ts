@@ -1,9 +1,11 @@
+import { markBusinessError } from './apiErrorPresentation';
 import type { AuditLog, CommunicationLog } from '../types/entities';
 
 export class DetailAuthorityApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'DetailAuthorityApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -72,13 +74,14 @@ function validateCommunication(value: unknown): CommunicationLog {
 
 async function apiError(response: Response): Promise<DetailAuthorityApiError> {
   let message = `Detail authority request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string' && payload.error) message = payload.error;
+    if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Fail closed. There is deliberately no browser/local fallback.
   }
-  return new DetailAuthorityApiError(response.status, message);
+  return new DetailAuthorityApiError(response.status, message, exibivel);
 }
 
 async function request(path: string, init?: RequestInit): Promise<JsonRecord> {

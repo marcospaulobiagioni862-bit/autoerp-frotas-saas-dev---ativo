@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 import { parseDocumentAiExtraction, type DocumentAiExtraction } from './documentAiClient';
 
 type JsonRecord = Record<string, unknown>;
@@ -11,13 +12,14 @@ function asRecord(value: unknown): JsonRecord {
 
 async function errorFrom(response: Response): Promise<Error> {
   let message = `Falha ao consultar análise da CNH (${response.status}).`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve status-only message for non-JSON failures.
   }
-  return new Error(message);
+  return markBusinessError(new Error(message), exibivel);
 }
 
 export class DocumentAiFocusedClient {

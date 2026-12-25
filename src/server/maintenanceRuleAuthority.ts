@@ -7,7 +7,7 @@ import type { AuthenticatedPrincipal } from './auth';
 export interface MaintenanceAlertRule {
   id?:string;
   companyId:string;
-  scopeType:'GLOBAL'|'CATEGORY'|'MODEL'|'MAINTENANCE_TYPE'|'VEHICLE';
+  scopeType:'GLOBAL'|'CATEGORY';
   scopeKey?:string;
   warningKm:number;
   urgentKm:number;
@@ -72,6 +72,18 @@ export async function findActiveGlobalMaintenanceRule(raw:any,companyId:string,t
       AND effective_from<=${today} AND (effective_to IS NULL OR effective_to>=${today})
     ORDER BY effective_from DESC, updated_at DESC LIMIT 1`))[0];
   return row?mapRow(row):undefined;
+}
+
+export async function findActiveMaintenanceRule(raw:any,companyId:string,today:string,category?:string):Promise<MaintenanceAlertRule|undefined>{
+  const cat=category?.trim();
+  if(cat){
+    const row=rows(await raw.execute(sql`SELECT * FROM maintenance_rule_configs
+      WHERE company_id=${companyId} AND scope_type='CATEGORY' AND scope_key=${cat} AND active=true
+        AND effective_from<=${today} AND (effective_to IS NULL OR effective_to>=${today})
+      ORDER BY effective_from DESC, updated_at DESC LIMIT 1`))[0];
+    if(row)return mapRow(row);
+  }
+  return findActiveGlobalMaintenanceRule(raw,companyId,today);
 }
 
 export class MaintenanceRuleAuthority {

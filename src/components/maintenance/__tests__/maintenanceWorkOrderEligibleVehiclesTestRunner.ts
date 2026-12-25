@@ -16,7 +16,9 @@ assert.match(
 );
 assert.match(
   source,
-  /\{error&&<div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700/,
+  // AUTOERP-91: a caixa de erro passou a usar os tokens semanticos (error-*),
+  // que ja trocam sozinhos no modo escuro - por isso sumiram os pares dark:.
+  /\{error&&<div className="rounded-lg border border-error-border bg-error-bg p-3 text-xs text-error-text/,
   'work-order modal must show command errors inside the modal',
 );
 assert.match(
@@ -76,5 +78,12 @@ assert.match(
   /MAINTENANCE_INVOICE[\s\S]*MAINTENANCE_PART_PHOTO[\s\S]*MAINTENANCE_DOCUMENT/,
   'work-order attachments must remain classified as invoice, part photo, or other maintenance evidence',
 );
+
+assert.match(source, /useState<WorkOrderView>\('ACTIVE'\)/, 'maintenance must default to the current operational work-order queue');
+assert.match(source, /workOrderView==='ACTIVE'&&!archived&&!\['COMPLETED','CANCELLED','ARCHIVED'\]\.includes\(wo\.status\)/, 'default queue must omit closed, archived, and historical-vehicle orders');
+assert.match(source, /workOrderView==='ARCHIVED'&&archived/, 'archived view must include explicitly archived work orders and orders from historical vehicles');
+assert.match(source, /<option value="ARCHIVED">Arquivadas<\/option>/, 'archived work orders must remain explicitly searchable');
+assert.match(source, /<option value="ALL">Todas<\/option>/, 'operators must retain access to the complete work-order history');
+assert.match(source, /setVehicleLifecycle\(Object\.fromEntries\(veh\.map/, 'historical filtering must derive vehicle lifecycle from the authorized vehicle payload');
 
 console.log('Maintenance work-order eligible vehicles UX PASS');

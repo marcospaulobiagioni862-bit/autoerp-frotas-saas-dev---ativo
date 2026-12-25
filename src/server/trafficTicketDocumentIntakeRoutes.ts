@@ -21,6 +21,7 @@ import {
   dispatchDocumentAiExtractionFromEnvironment,
   isDocumentAiRuntimeAvailableFromEnvironment,
 } from './documentAiRuntime';
+import { DocumentAiQueueService } from './documentAiQueue';
 
 const ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL','READONLY']);
 const WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL']);
@@ -30,7 +31,7 @@ const DRAFT_FIELDS=new Set([
   'dueDate','discountDueDate','amount','discountAmount','points',
 ]);
 const MATERIALIZE_KEYS=new Set([
-  'vehicleId','driverId','contractId','responsibility','baseExpenseCategoryId','driverIncomeCategoryId','nicExpenseCategoryId','nicAmount','notes',
+  'vehicleId','confirmUnregisteredVehicle','driverId','contractId','responsibility','baseExpenseCategoryId','driverIncomeCategoryId','nicExpenseCategoryId','nicAmount','notes',
 ]);
 
 class ValidationError extends Error {}
@@ -43,9 +44,12 @@ function principalFrom(req:Request):AuthenticatedPrincipal|undefined {
 function requirePrincipal(req:Request,res:Response,write=false):AuthenticatedPrincipal|null {
   const principal=principalFrom(req);
   if(!principal){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
-  const role=String(principal.role||'').toUpperCase(),permissions=Array.isArray(principal.permissions)?principal.permissions:[];
+  const role=String(principal.role||'').toUpperCase();
   if(!principal.companyId||!principal.userId||!ROLES.has(role)){res.status(403).json({error:'Forbidden'});return null;}
-  if(write&&!WRITE_ROLES.has(role)&&!permissions.includes('*')&&!permissions.includes('TRAFFIC_TICKET_WRITE')&&!permissions.includes('PROCESS_DOCUMENT_AI')){
+  if(role==='ADMIN') return principal;
+  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
+  if(permissions.includes('*')) return principal;
+  if(write&&!permissions.includes('TRAFFIC_TICKET_WRITE')&&!permissions.includes('PROCESS_DOCUMENT_AI')){
     res.status(403).json({error:'Forbidden'});return null;
   }
   return principal;
@@ -150,7 +154,10 @@ async function suggestions(context:any,principal:AuthenticatedPrincipal,intakeId
   const plate=normalizedPlate(draft.fields.plate);if(!plate)return {plate:undefined,vehicle:undefined,contract:undefined,driver:undefined,ambiguous:false};
   const vehicleResult:any=await tx.execute(sql`
     SELECT id,plate,brand,model FROM vehicles
-    WHERE company_id=${principal.companyId} AND plate=${plate} AND is_archived=false LIMIT 2
+    WHERE company_id=${principal.companyId}
+      AND UPPER(regexp_replace(plate,'[^A-Za-z0-9]','','g'))=${plate}
+      AND is_archived=false
+    LIMIT 2
   `);
   const vehicles=Array.isArray(vehicleResult.rows)?vehicleResult.rows:[];
   if(vehicles.length!==1)return {plate,vehicle:undefined,contract:undefined,driver:undefined,ambiguous:vehicles.length>1};
@@ -172,14 +179,31 @@ async function suggestions(context:any,principal:AuthenticatedPrincipal,intakeId
   return {...base,contract:{id:String(match.id),number:String(match.contract_number||'')},driver:match.driver_id?{id:String(match.driver_id),name:String(match.driver_name||'')}:undefined,ambiguous:false};
 }
 function schedule(companyId:string,extractionId:string):void{
-  setImmediate(()=>{void dispatchDocumentAiExtractionFromEnvironment(companyId,extractionId,`traffic-ticket-intake-${extractionId}`).catch(()=>console.error('AUTOERP_TRAFFIC_TICKET_DOCUMENT_AI_DISPATCH_FAILURE'));});
+  setImmediate(()=>{
+    void dispatchDocumentAiExtractionFromEnvironment(companyId,extractionId,`traffic-ticket-intake-${extractionId}`)
+      .catch(async (error)=>{
+        console.error('AUTOERP_TRAFFIC_TICKET_DOCUMENT_AI_DISPATCH_FAILURE', error);
+        try {
+          await DocumentAiQueueService.failPendingExtraction(companyId, extractionId, 'PROVIDER_UNAVAILABLE');
+        } catch {}
+      });
+  });
+}
+function uniqueConstraint(error:unknown):string|undefined{
+  let current:any=error;for(let depth=0;depth<6&&current;depth++,current=current.cause){
+    if(current.code==='23505')return typeof current.constraint==='string'?current.constraint:'';
+  }
+  return undefined;
 }
 function sendError(res:Response,error:unknown):void{
+  const constraint=uniqueConstraint(error);
+  if((error instanceof TrafficTicketConflictError&&error.message==='Auto de infração já cadastrado')||constraint==='uq_traffic_tickets_company_auto_canonical'){res.status(409).json({error:'Auto de infração já cadastrado'});return;}
+  if(constraint!==undefined){res.status(409).json({error:'Esta multa já foi confirmada.'});return;}
   if(error instanceof ValidationError||error instanceof TrafficTicketValidationError){res.status(400).json({error:'Invalid traffic ticket document intake request'});return;}
   if(error instanceof TrafficTicketForbiddenError){res.status(403).json({error:'Forbidden'});return;}
   if(error instanceof NotFoundError||error instanceof TrafficTicketDocumentIntakeAiNotFoundError||error instanceof TrafficTicketNotFoundError){res.status(404).json({error:'Not found'});return;}
   if(error instanceof ConflictError||error instanceof TrafficTicketDocumentIntakeAiConflictError||error instanceof TrafficTicketConflictError){res.status(409).json({error:'Traffic ticket document intake conflict'});return;}
-  console.error('AUTOERP_TRAFFIC_TICKET_DOCUMENT_INTAKE_FAILURE',error);res.status(500).json({error:'Traffic ticket document intake operation failed'});
+  console.error('AUTOERP_TRAFFIC_TICKET_DOCUMENT_INTAKE_FAILURE',error);res.status(500).json({error:'Falha na operação de documento de infração. Tente novamente.'});
 }
 
 export function registerTrafficTicketDocumentIntakeRoutes(app:Express):void{
@@ -237,7 +261,9 @@ export function registerTrafficTicketDocumentIntakeRoutes(app:Express):void{
     const principal=requirePrincipal(req,res,true);if(!principal)return;
     try{
       const intakeId=String(req.params.id||'').trim();if(!intakeId)throw new ValidationError();
-      const body=exactMaterializeBody(req.body),vehicleId=bodyText(body,'vehicleId',true,200)!,responsibility=bodyResponsibility(body);
+      const body=exactMaterializeBody(req.body),requestedVehicleId=bodyText(body,'vehicleId',false,200),responsibility=bodyResponsibility(body);
+      if(body.confirmUnregisteredVehicle!==undefined&&typeof body.confirmUnregisteredVehicle!=='boolean')throw new ValidationError();
+      const confirmUnregisteredVehicle=body.confirmUnregisteredVehicle===true;
       const result=await UnitOfWork.run(principal.companyId,async context=>{
         const tx=context.getRawTransaction?.();if(!tx)throw new Error('Raw tenant transaction unavailable');
         const locked:any=await tx.execute(sql`
@@ -245,8 +271,8 @@ export function registerTrafficTicketDocumentIntakeRoutes(app:Express):void{
             extraction.status AS extraction_status,extraction.detected_document_type,extraction.proposed_fields,extraction.corrections,
             attachment.entity_type AS attachment_entity_type,attachment.entity_id AS attachment_entity_id,attachment.is_archived AS attachment_archived
           FROM traffic_ticket_document_intakes intake
-          LEFT JOIN document_ai_extractions extraction ON extraction.company_id=intake.company_id AND extraction.id=intake.approved_extraction_id
-          LEFT JOIN file_attachments attachment ON attachment.company_id=intake.company_id AND attachment.id=intake.attachment_id
+          JOIN document_ai_extractions extraction ON extraction.company_id=intake.company_id AND extraction.id=intake.approved_extraction_id
+          JOIN file_attachments attachment ON attachment.company_id=intake.company_id AND attachment.id=intake.attachment_id
           WHERE intake.company_id=${principal.companyId} AND intake.id=${intakeId} AND intake.created_by=${principal.userId}
           LIMIT 1 FOR UPDATE OF intake,attachment
         `);
@@ -260,12 +286,63 @@ export function registerTrafficTicketDocumentIntakeRoutes(app:Express):void{
           String(row.attachment_id)!==String(row.extraction_attachment_id)||String(row.extraction_status)!=='APPROVED'||String(row.detected_document_type||'').toUpperCase()!=='TRAFFIC_TICKET'||
           String(row.attachment_entity_type)!=='TrafficTicketDocumentIntake'||String(row.attachment_entity_id)!==intakeId||Boolean(row.attachment_archived))throw new ConflictError();
         const fields=projectDraft(row.proposed_fields,row.corrections),plate=normalizedPlate(fields.plate);if(!plate)throw new ConflictError();
-        const vehicleCheck:any=await tx.execute(sql`SELECT id,plate FROM vehicles WHERE company_id=${principal.companyId} AND id=${vehicleId} AND is_archived=false LIMIT 1 FOR UPDATE`);
-        const vehicle=vehicleCheck.rows?.[0];if(!vehicle||normalizedPlate(String(vehicle.plate||''))!==plate)throw new ConflictError();
+        const infractionDate=requiredDate(fields,'infractionDate');
+        const vehicleCheck:any=await tx.execute(sql`
+          SELECT id,plate FROM vehicles
+          WHERE company_id=${principal.companyId}
+            AND UPPER(regexp_replace(plate,'[^A-Za-z0-9]','','g'))=${plate}
+            AND is_archived=false
+          LIMIT 2 FOR UPDATE
+        `);
+        const matchingVehicles=Array.isArray(vehicleCheck.rows)?vehicleCheck.rows:[];
+        if(matchingVehicles.length>1)throw new ConflictError();
+        let vehicleId:string|undefined;
+        if(matchingVehicles.length===1){
+          vehicleId=String(matchingVehicles[0].id);
+          if(requestedVehicleId&&requestedVehicleId!==vehicleId)throw new ConflictError();
+          if(normalizedPlate(String(matchingVehicles[0].plate||''))!==plate)throw new ConflictError();
+        }else{
+          if(requestedVehicleId)throw new ConflictError();
+          if(!confirmUnregisteredVehicle)throw new ConflictError();
+        }
+
+        const requestedDriverId=bodyText(body,'driverId',false,200);
+        const requestedContractId=bodyText(body,'contractId',false,200);
+        if(responsibility!==TicketResponsibility.DRIVER&&requestedDriverId)throw new ValidationError();
+
+        let exactContract:any=undefined;
+        if(vehicleId&&responsibility===TicketResponsibility.DRIVER){
+          const contractResult:any=await tx.execute(sql`
+            SELECT contract.id,contract.driver_id
+            FROM contracts contract
+            WHERE contract.company_id=${principal.companyId}
+              AND contract.vehicle_id=${vehicleId}
+              AND contract.is_archived=false
+              AND contract.status NOT IN ('DRAFT','AWAITING_SIGNATURE','CANCELLED','ARCHIVED')
+              AND contract.start_date<=${infractionDate}
+              AND (contract.end_date IS NULL OR contract.end_date>=${infractionDate})
+            ORDER BY contract.start_date DESC,contract.id
+            LIMIT 2
+          `);
+          const contractMatches=Array.isArray(contractResult.rows)?contractResult.rows:[];
+          exactContract=contractMatches.length===1?contractMatches[0]:undefined;
+        }
+        if(requestedContractId&&(!exactContract||String(exactContract.id)!==requestedContractId))throw new ConflictError();
+        const driverId=responsibility===TicketResponsibility.DRIVER?(requestedDriverId||(exactContract?.driver_id?String(exactContract.driver_id):undefined)):undefined;
+        if(responsibility===TicketResponsibility.DRIVER){
+          if(!driverId)throw new ValidationError();
+          const driverCheck:any=await tx.execute(sql`
+            SELECT id FROM drivers
+            WHERE company_id=${principal.companyId} AND id=${driverId} AND is_archived=false AND status='ACTIVE'
+            LIMIT 1 FOR UPDATE
+          `);
+          if(!driverCheck.rows?.[0])throw new ConflictError();
+        }
+        const contractId=exactContract&&String(exactContract.driver_id)===driverId?String(exactContract.id):undefined;
         const input:CreateTrafficTicketAuthorityInput={
-          vehicleId,driverId:bodyText(body,'driverId',false,200),contractId:bodyText(body,'contractId',false,200),
+          vehicleId,vehiclePlate:plate,driverId,contractId,
           autoNumber:requiredText(fields,'noticeNumber',160),organName:requiredText(fields,'organName',200),infractionCode:requiredText(fields,'infractionCode',120),
-          description:requiredText(fields,'description',2000),infractionDate:requiredDate(fields,'infractionDate'),infractionTime:optionalText(fields,'infractionTime',5),
+          description:requiredText(fields,'description',2000),infractionDate,infractionTime:optionalText(fields,'infractionTime',5),
           infractionLocation:optionalText(fields,'infractionLocation',500),dueDate:requiredDate(fields,'dueDate'),discountDueDate:optionalDate(fields,'discountDueDate'),
           originalAmount:requiredAmount(fields,'amount'),discountedAmount:optionalAmount(fields,'discountAmount'),points:requiredPoints(fields),responsibility,
           notes:bodyText(body,'notes',false,4000),baseExpenseCategoryId:bodyText(body,'baseExpenseCategoryId',true,200)!,

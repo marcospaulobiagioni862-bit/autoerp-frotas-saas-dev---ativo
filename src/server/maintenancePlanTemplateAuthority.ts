@@ -112,11 +112,17 @@ async function listInContext(context:any,p:AuthenticatedPrincipal):Promise<Maint
   const r=await tx.execute(sql`SELECT * FROM maintenance_plan_templates WHERE company_id=${p.companyId} ORDER BY code`);
   return rows(r).map(mapTemplate);
 }
-async function applyToVehicleInContext(context:any,p:AuthenticatedPrincipal,vehicle:Pick<Vehicle,'id'|'currentKm'>):Promise<number>{
+async function applyToVehicleInContext(context:any,p:AuthenticatedPrincipal,vehicle:Pick<Vehicle,'id'|'currentKm'>,templateId?:string):Promise<number>{
   await ensureCatalog(context,p);const tx=context.getRawTransaction?.();if(!tx)throw new Error('Maintenance template persistence unavailable');
-  const templates=rows(await tx.execute(sql`SELECT * FROM maintenance_plan_templates WHERE company_id=${p.companyId} AND active=true ORDER BY code`)).map(mapTemplate);
+  const templateRows=templateId
+    ? rows(await tx.execute(sql`SELECT * FROM maintenance_plan_templates WHERE company_id=${p.companyId} AND id=${templateId} AND active=true LIMIT 1`))
+    : rows(await tx.execute(sql`SELECT * FROM maintenance_plan_templates WHERE company_id=${p.companyId} AND active=true ORDER BY code`));
+  if(templateId&&templateRows.length===0)throw new MaintenanceTemplateNotFoundError('Plano padrão não encontrado ou inativo');
+  const templates=templateRows.map(mapTemplate);
   const now=new Date().toISOString(),baseDate=now.slice(0,10);let created=0;
   for(const t of templates){
+    const existing=rows(await tx.execute(sql`SELECT id,status FROM maintenance_plans WHERE company_id=${p.companyId} AND vehicle_id=${vehicle.id} AND template_id=${t.id} LIMIT 1`))[0];
+    if(existing)continue;
     const nextKm=t.intervalKm===undefined?undefined:vehicle.currentKm+t.intervalKm;
     const nextDate=t.intervalDays===undefined?undefined:new Date(Date.parse(baseDate+'T00:00:00Z')+t.intervalDays*86400000).toISOString().slice(0,10);
     const id=randomUUID();
@@ -125,7 +131,7 @@ async function applyToVehicleInContext(context:any,p:AuthenticatedPrincipal,vehi
       ON CONFLICT(company_id,vehicle_id,template_id) WHERE template_id IS NOT NULL DO NOTHING RETURNING id`);
     if(rows(r)[0]){
       created++;
-      await context.getAuditLogRepo().create({id:randomUUID(),companyId:p.companyId,entityName:'MaintenancePlan',entityId:id,action:AuditAction.CREATE,newState:JSON.stringify({event:'APPLIED_FROM_GLOBAL_TEMPLATE',templateId:t.id,vehicleId:vehicle.id,currentKm:vehicle.currentKm,nextDueKm:nextKm,nextDueDate:nextDate}),userId:p.userId,userName:p.name,timestamp:now});
+      await context.getAuditLogRepo().create({id:randomUUID(),companyId:p.companyId,entityName:'MaintenancePlan',entityId:id,action:AuditAction.CREATE,newState:JSON.stringify({event:templateId?'APPLIED_FROM_SELECTED_TEMPLATE':'APPLIED_FROM_GLOBAL_TEMPLATE',templateId:t.id,vehicleId:vehicle.id,currentKm:vehicle.currentKm,nextDueKm:nextKm,nextDueDate:nextDate}),userId:p.userId,userName:p.name,timestamp:now});
     }
   }
   return created;
@@ -154,7 +160,7 @@ export class MaintenancePlanTemplateAuthority {
     const savedRow=rows(await tx.execute(sql`UPDATE maintenance_plan_templates SET name=${next.name},category=${next.category},action_type=${next.actionType},interval_km=${next.intervalKm??null},interval_days=${next.intervalDays??null},priority=${next.priority},estimated_cost=${next.estimatedCost??null},active=${next.active},notes=${next.notes??null},updated_at=${next.updatedAt} WHERE company_id=${p.companyId} AND id=${id} RETURNING *`))[0];
     if(!savedRow)throw new MaintenanceTemplateNotFoundError('Plano padrão não encontrado');
     if(next.active){
-      const plans=rows(await tx.execute(sql`SELECT p.id,p.last_execution_km,p.last_execution_date,v.current_km FROM maintenance_plans p JOIN vehicles v ON v.company_id=p.company_id AND v.id=p.vehicle_id WHERE p.company_id=${p.companyId} AND p.template_id=${id} AND p.status<>'COMPLETED'`));
+      const plans=rows(await tx.execute(sql`SELECT p.id,p.last_execution_km,p.last_execution_date,v.current_km FROM maintenance_plans p JOIN vehicles v ON v.company_id=p.company_id AND v.id=p.vehicle_id WHERE p.company_id=${p.companyId} AND p.template_id=${id} AND p.status NOT IN ('COMPLETED', 'ARCHIVED')`));
       for(const plan of plans){
         const baseKm=plan.last_execution_km===null||plan.last_execution_km===undefined?Number(plan.current_km):Number(plan.last_execution_km);
         const baseDate=plan.last_execution_date?dateOnly(plan.last_execution_date):next.updatedAt.slice(0,10);
@@ -173,5 +179,5 @@ export class MaintenancePlanTemplateAuthority {
     let plansCreated=0;for(const v of vehicles)plansCreated+=await applyToVehicleInContext(context,p,{id:String(v.id),currentKm:Number(v.current_km)});
     return{vehicles:vehicles.length,plansCreated};
   });}
-  static async applyToVehicleContext(context:any,p:AuthenticatedPrincipal,vehicle:Pick<Vehicle,'id'|'currentKm'>):Promise<number>{return applyToVehicleInContext(context,p,vehicle);}
+  static async applyToVehicleContext(context:any,p:AuthenticatedPrincipal,vehicle:Pick<Vehicle,'id'|'currentKm'>,templateId?:string):Promise<number>{return applyToVehicleInContext(context,p,vehicle,templateId);}
 }

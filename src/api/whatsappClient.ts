@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export type WhatsappConsentStatus = 'GRANTED' | 'REVOKED';
 export type WhatsappOutboxStatus = 'HELD_PROVIDER_DISABLED' | 'CANCELLED';
 
@@ -63,7 +64,7 @@ const PROPOSAL_ID = /^wrp_[a-f0-9]{32}$/;
 const OBSERVABILITY_WINDOWS = new Set([7, 30, 90, 365]);
 
 function invalid(): never {
-  throw new Error('Resposta inválida da autoridade de WhatsApp.');
+  throw new Error('Não foi possível validar os dados recebidos para esta ação.');
 }
 
 function exactRecord(value: unknown, allowed: readonly string[]): JsonRecord {
@@ -238,14 +239,15 @@ export function parseWhatsappTaskProposal(value: unknown): WhatsappTaskProposal 
 }
 
 async function responseError(response: Response): Promise<Error> {
-  let message = `Falha na autoridade de WhatsApp (${response.status}).`;
+  let message = `Não foi possível concluir a ação de comunicação (${response.status}).`;
+  let exibivel = false;
   try {
-    const payload = exactRecord(await response.json(), ['error']);
-    if (typeof payload.error === 'string') message = payload.error;
+    const payload = exactRecord(await response.json(), ['error', 'exibivel']);
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Preserve the status-only message for malformed failures.
   }
-  return new Error(message);
+  return markBusinessError(new Error(message), exibivel);
 }
 
 export class WhatsappClient {
@@ -343,4 +345,25 @@ export class WhatsappClient {
     if (!Array.isArray(payload.items)) invalid();
     return payload.items.map(parseWhatsappOutboxItem).filter((item) => item.driverId === driverId);
   }
+
+  static async getWaLink(
+    templateType: 'KM_REQUEST' | 'TRAFFIC_TICKET' | 'CNH_EXPIRY' | 'RENT_BILLING',
+    entityId: string,
+  ): Promise<WhatsappWaLinkResult> {
+    const response = await fetch('/api/whatsapp/wa-link', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ templateType, entityId }),
+    });
+    if (!response.ok) throw await responseError(response);
+    return (await response.json()) as WhatsappWaLinkResult;
+  }
+}
+
+export interface WhatsappWaLinkResult {
+  whatsappUrl: string;
+  phone: string;
+  message: string;
+  templateType: 'KM_REQUEST' | 'TRAFFIC_TICKET' | 'CNH_EXPIRY' | 'RENT_BILLING';
 }

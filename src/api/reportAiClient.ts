@@ -1,3 +1,4 @@
+import { markBusinessError } from './apiErrorPresentation';
 export type ReportAiStatus = 'PENDING_REVIEW' | 'CONFIRMED' | 'REJECTED';
 export type ReportAiScalar = string | number | boolean | null;
 export type ReportAiSensitivity = 'GENERAL' | 'FINANCIAL' | 'CONTRACTUAL';
@@ -197,13 +198,14 @@ export function parseReportAiSuggestionRecord(value: unknown): ReportAiSuggestio
 
 async function errorFrom(response: Response): Promise<Error> {
   let message = `Falha no preenchimento assistido (${response.status}).`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string') message = payload.error;
+    if (typeof payload.error === 'string') { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {
     // Keep the status-only error for non-JSON failures.
   }
-  return new Error(message);
+  return markBusinessError(new Error(message), exibivel);
 }
 
 export class ReportAiClient {

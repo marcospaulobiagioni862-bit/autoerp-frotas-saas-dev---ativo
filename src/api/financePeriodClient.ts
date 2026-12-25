@@ -1,10 +1,12 @@
+import { markBusinessError, readErrorResponse } from './apiErrorPresentation';
 import { FinancialPeriod } from '../types/entities';
 import { FinancialPeriodStatus } from '../types/enums';
 
 export class FinancePeriodApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinancePeriodApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -42,14 +44,10 @@ function validatePeriod(value: unknown): FinancialPeriod {
   return period as unknown as FinancialPeriod;
 }
 
-async function errorMessage(response: Response, fallback: string): Promise<string> {
-  try {
-    const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string' && payload.error) return payload.error;
-  } catch {
-    // Financial-period administration never falls back to browser/local state.
-  }
-  return fallback;
+async function erroDaApi(response: Response, fallbackTecnico: string): Promise<FinancePeriodApiError> {
+  // Administracao de periodo nunca cai para estado local do navegador.
+  const { message, exibivel } = await readErrorResponse(response, fallbackTecnico);
+  return new FinancePeriodApiError(response.status, message, exibivel);
 }
 
 export class FinancePeriodClient {
@@ -59,10 +57,7 @@ export class FinancePeriodClient {
       credentials: 'include',
     });
     if (!response.ok) {
-      throw new FinancePeriodApiError(
-        response.status,
-        await errorMessage(response, `Financial periods request failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `Financial periods request failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());
@@ -78,10 +73,7 @@ export class FinancePeriodClient {
       body: JSON.stringify({ startDate, endDate }),
     });
     if (!response.ok) {
-      throw new FinancePeriodApiError(
-        response.status,
-        await errorMessage(response, `Financial period close failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `Financial period close failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());
@@ -96,10 +88,7 @@ export class FinancePeriodClient {
       body: JSON.stringify({ reason }),
     });
     if (!response.ok) {
-      throw new FinancePeriodApiError(
-        response.status,
-        await errorMessage(response, `Financial period reopen failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `Financial period reopen failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());

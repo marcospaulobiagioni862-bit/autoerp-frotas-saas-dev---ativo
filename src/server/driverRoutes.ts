@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { UnitOfWork } from '../db/uow';
 import type { AuthenticatedPrincipal } from './auth';
-import type { Driver } from '../types/entities';
+import type { Driver, DriverHealthAndEmergency } from '../types/entities';
 import { AuditAction, DocumentStatus, DriverStatus } from '../types/enums';
 import { hasDriverHealthPermission } from '../shared/security/driverHealthAuthorization';
+import { evaluateCnhStatus } from './driverCnhStatus';
+import { registerDriverFormTokenRoutes, LGPD_HEALTH_CONSENT_VERSION } from './driverFormTokenRoutes';
 
 type DriverAction = 'VIEW_DRIVER' | 'CREATE_DRIVER' | 'EDIT_DRIVER' | 'CHANGE_DRIVER_STATUS' | 'ARCHIVE_DRIVER';
 
@@ -32,10 +34,10 @@ function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
 function hasDriverPermission(principal: AuthenticatedPrincipal, action: DriverAction): boolean {
   const role = String(principal.role || '').toUpperCase();
   if (!principal.userId || !principal.companyId || !CANONICAL_ROLES.has(role)) return false;
+  if (role === 'ADMIN') return true;
   const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
   if (permissions.includes('*') || permissions.includes(action)) return true;
-  if (action === 'VIEW_DRIVER') return true;
-  return DEFAULT_WRITE_ROLES.has(role);
+  return false;
 }
 
 function requireDriverPrincipal(req: Request, res: Response, action: DriverAction): AuthenticatedPrincipal | null {
@@ -152,16 +154,6 @@ function normalizeIsoDate(value: unknown, field: string, allowFuture: boolean): 
   return date;
 }
 
-function evaluateCnhStatus(expiration: string): DocumentStatus {
-  const end = new Date(`${expiration}T00:00:00Z`).getTime();
-  const now = new Date();
-  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const days = Math.ceil((end - today) / 86_400_000);
-  if (days < 0) return DocumentStatus.EXPIRED;
-  if (days <= 30) return DocumentStatus.EXPIRING_SOON;
-  return DocumentStatus.VALID;
-}
-
 function addressFrom(value: unknown, fallback?: Driver['address']): Driver['address'] {
   const input = value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -188,6 +180,83 @@ function addressFrom(value: unknown, fallback?: Driver['address']): Driver['addr
     floor: optionalText(input.floor) ?? fallback?.floor,
     reference: optionalText(input.reference) ?? fallback?.reference,
   };
+}
+
+const ALLOWED_HEALTH_KEYS = [
+  'bloodType',
+  'allergies',
+  'relevantConditions',
+  'continuousMedications',
+  'controlledMedications',
+  'emergencyContactName',
+  'emergencyContactRelationship',
+  'emergencyContactPhone',
+  'emergencyNotes',
+] as const;
+
+function healthFrom(value: unknown, requireEmergency: boolean): DriverHealthAndEmergency | undefined {
+  if (value === undefined || value === null) {
+    if (requireEmergency) throw new DriverValidationError('Missing emergency contact');
+    return undefined;
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) throw new DriverValidationError('Invalid health profile');
+  const input = value as Record<string, unknown>;
+  const health: DriverHealthAndEmergency = {};
+  for (const key of ALLOWED_HEALTH_KEYS) {
+    const raw = input[key];
+    if (raw === undefined || raw === null || raw === '') continue;
+    if (typeof raw !== 'string') throw new DriverValidationError('Invalid health profile');
+    const clean = raw.trim();
+    if (!clean) continue;
+    (health as Record<string,string>)[key] = clean.slice(0, 1000);
+  }
+  if (health.emergencyContactPhone) {
+    health.emergencyContactPhone = normalizePhone(health.emergencyContactPhone, 'emergencyContactPhone')!;
+  }
+  if (requireEmergency) {
+    if (!health.emergencyContactName || !health.emergencyContactRelationship || !health.emergencyContactPhone) {
+      throw new DriverValidationError('Incomplete emergency contact');
+    }
+  }
+  return health;
+}
+
+async function saveHealthProfile(
+  tx: any,
+  principal: AuthenticatedPrincipal,
+  driverId: string,
+  health: DriverHealthAndEmergency | undefined,
+  now: string,
+  hasConsent?: boolean
+): Promise<void> {
+  if (!health) return;
+  const existing = await tx.getDriverHealthRepo().findByDriverId(driverId);
+  const lgpdConsentAt = hasConsent ? now : existing?.lgpdConsentAt;
+  const lgpdConsentVersion = hasConsent ? LGPD_HEALTH_CONSENT_VERSION : existing?.lgpdConsentVersion;
+  await tx.getDriverHealthRepo().upsert({
+    id: existing?.id || randomUUID(),
+    companyId: principal.companyId,
+    driverId,
+    ...(existing || {}),
+    ...health,
+    lastUpdateDate: now,
+    responsibleUser: principal.name,
+    lgpdConsentAt,
+    lgpdConsentVersion,
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  });
+  await tx.getAuditLogRepo().create({
+    id: randomUUID(),
+    companyId: principal.companyId,
+    entityName: 'DriverHealthSecurity',
+    entityId: driverId,
+    action: AuditAction.UPDATE,
+    userId: principal.userId,
+    userName: principal.name,
+    newState: JSON.stringify({ event: 'EDIT_DRIVER_HEALTH', fieldsChanged: Object.keys(health) }),
+    timestamp: now,
+  });
 }
 
 function requireCompletedProfile(driver: Driver): void {
@@ -222,6 +291,10 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 function sendDriverError(res: Response, error: unknown): void {
+  if (error && typeof error === 'object' && (error as any).code === 'LGPD_CONSENT_REQUIRED') {
+    res.status(400).json({ code: 'LGPD_CONSENT_REQUIRED', error: (error as Error).message });
+    return;
+  }
   if (error instanceof DriverValidationError) {
     res.status(400).json({ error: 'Invalid driver request' });
     return;
@@ -295,6 +368,24 @@ export function registerDriverRoutes(app: Express): void {
       const cnhExpiration = normalizeIsoDate(req.body?.cnhExpiration, 'cnhExpiration', true);
       const cnhState = evaluateCnhStatus(cnhExpiration);
       const address = addressFrom(req.body?.address);
+      if (!healthPermission(principal, 'EDIT_DRIVER_HEALTH')) {
+        res.status(403).json({ error: 'O cadastro completo do motorista inclui dados de saúde, e você não tem permissão para ver esses dados.' });
+        return;
+      }
+      const rawHealth = (req.body?.health || {}) as Record<string, unknown>;
+      const hasHealthFields = ALLOWED_HEALTH_KEYS.some((k) => {
+        const val = rawHealth[k];
+        return typeof val === 'string' && val.trim().length > 0;
+      });
+      const hasConsent = req.body?.lgpdConsent === true || rawHealth?.lgpdConsent === true;
+      if (hasHealthFields && !hasConsent) {
+        res.status(400).json({
+          code: 'LGPD_CONSENT_REQUIRED',
+          error: 'É obrigatório aceitar o termo de consentimento da LGPD para registrar dados médicos e de emergência.',
+        });
+        return;
+      }
+      const health = healthFrom(req.body?.health, true);
       const now = new Date().toISOString();
       const item = await UnitOfWork.run(principal.companyId, async (tx) => {
         const repo = tx.getDriverRepo();
@@ -330,6 +421,7 @@ export function registerDriverRoutes(app: Express): void {
         };
         requireCompletedProfile(candidate);
         const created = await repo.create(candidate);
+        await saveHealthProfile(tx, principal, created.id, health, now, hasConsent);
         await tx.getAuditLogRepo().create({
           id: randomUUID(), companyId: principal.companyId, entityName: 'Driver', entityId: created.id,
           action: AuditAction.CREATE, newState: auditState(created), userId: principal.userId,
@@ -352,7 +444,7 @@ export function registerDriverRoutes(app: Express): void {
       res.status(400).json({ error: 'Invalid driver authority surface' });
       return;
     }
-    const editable = ['fullName','cpf','rg','birthDate','phone','whatsapp','email','maritalStatus','profession','motherName','pixKey','address','cnhNumber','cnhCategory','cnhExpiration','cnhEar','appPlatforms','photoUrl','notes'];
+    const editable = ['fullName','cpf','rg','birthDate','phone','whatsapp','email','maritalStatus','profession','motherName','pixKey','address','cnhNumber','cnhCategory','cnhExpiration','cnhEar','appPlatforms','photoUrl','notes','health'];
     if (!editable.some((key) => Object.prototype.hasOwnProperty.call(body, key))) {
       res.status(400).json({ error: 'Invalid driver request' });
       return;
@@ -363,6 +455,27 @@ export function registerDriverRoutes(app: Express): void {
         const existing = await repo.findByIdForCompany(principal.companyId, req.params.id);
         if (!existing || existing.isArchived) throw new DriverNotFoundError();
         const completingPendingDocs = existing.status === DriverStatus.PENDING_DOCS;
+        if (body.health !== undefined && !healthPermission(principal, 'EDIT_DRIVER_HEALTH')) {
+          throw new DriverValidationError('Health permission required');
+        }
+        let hasConsent: boolean | undefined = undefined;
+        if (body.health !== undefined) {
+          const rawHealth = (body.health || {}) as Record<string, unknown>;
+          const hasHealthFields = ALLOWED_HEALTH_KEYS.some((k) => {
+            const val = rawHealth[k];
+            return typeof val === 'string' && val.trim().length > 0;
+          });
+          const existingHealth = await tx.getDriverHealthRepo().findByDriverId(existing.id);
+          const isConsenting = body.lgpdConsent === true || rawHealth?.lgpdConsent === true;
+          const hasExistingConsent = Boolean(existingHealth?.lgpdConsentAt);
+          if (hasHealthFields && !hasExistingConsent && !isConsenting) {
+            const err = new Error('É obrigatório aceitar o termo de consentimento da LGPD para registrar dados médicos e de emergência.');
+            (err as any).code = 'LGPD_CONSENT_REQUIRED';
+            throw err;
+          }
+          hasConsent = isConsenting;
+        }
+        const health = healthFrom(body.health, completingPendingDocs);
         const updatedCnhExpiration = body.cnhExpiration === undefined ? existing.cnhExpiration : normalizeIsoDate(body.cnhExpiration, 'cnhExpiration', true);
         const updatedCnhStatus = evaluateCnhStatus(updatedCnhExpiration);
         const updated: Driver = {
@@ -399,6 +512,7 @@ export function registerDriverRoutes(app: Express): void {
         if (cnhDuplicate && cnhDuplicate.id !== existing.id) throw new DriverConflictError();
         const saved = await repo.updateForCompany(principal.companyId, existing.id, updated);
         if (!saved) throw new DriverNotFoundError();
+        await saveHealthProfile(tx, principal, saved.id, health, updated.updatedAt, hasConsent);
         await tx.getAuditLogRepo().create({
           id: randomUUID(), companyId: principal.companyId, entityName: 'Driver', entityId: existing.id,
           action: AuditAction.UPDATE, previousState: auditState(existing), newState: auditState(saved),
@@ -536,9 +650,8 @@ export function registerDriverRoutes(app: Express): void {
       res.status(400).json({ error: 'Invalid driver health request' });
       return;
     }
-    const allowed = ['bloodType','allergies','relevantConditions','continuousMedications','emergencyContactName','emergencyContactRelationship','emergencyContactPhone','emergencyNotes'] as const;
     const health: Record<string, string> = {};
-    for (const key of allowed) {
+    for (const key of ALLOWED_HEALTH_KEYS) {
       const value = (raw as Record<string, unknown>)[key];
       if (value !== undefined) {
         if (typeof value !== 'string') {
@@ -548,18 +661,37 @@ export function registerDriverRoutes(app: Express): void {
         health[key] = value;
       }
     }
+    const hasHealthFields = ALLOWED_HEALTH_KEYS.some((k) => {
+      const val = (raw as Record<string, unknown>)[k];
+      return typeof val === 'string' && val.trim().length > 0;
+    });
+    const isConsentingNow = req.body?.lgpdConsent === true || (raw as Record<string, unknown>).lgpdConsent === true;
+
     try {
       const saved = await UnitOfWork.run(principal.companyId, async (tx) => {
         const driver = await tx.getDriverRepo().findByIdForCompany(principal.companyId, driverId);
         if (!driver || driver.isArchived) throw new DriverNotFoundError();
         const existing = await tx.getDriverHealthRepo().findByDriverId(driverId);
+        const hasExistingConsent = Boolean(existing?.lgpdConsentAt);
+
+        if (hasHealthFields && !hasExistingConsent && !isConsentingNow) {
+          const err = new Error('É obrigatório aceitar o termo de consentimento da LGPD para registrar dados médicos e de emergência.');
+          (err as any).code = 'LGPD_CONSENT_REQUIRED';
+          throw err;
+        }
+
         const now = new Date().toISOString();
+        const consentAt = isConsentingNow ? now : existing?.lgpdConsentAt;
+        const consentVersion = isConsentingNow ? LGPD_HEALTH_CONSENT_VERSION : existing?.lgpdConsentVersion;
+
         const profile = await tx.getDriverHealthRepo().upsert({
           id: existing?.id || randomUUID(),
           companyId: principal.companyId,
           driverId,
           ...(existing || {}),
           ...health,
+          lgpdConsentAt: consentAt,
+          lgpdConsentVersion: consentVersion,
           lastUpdateDate: now,
           responsibleUser: principal.name,
           createdAt: existing?.createdAt || now,
@@ -574,9 +706,16 @@ export function registerDriverRoutes(app: Express): void {
       });
       const { id: _id, companyId: _companyId, driverId: _driverId, createdAt: _createdAt, updatedAt: _updatedAt, ...safe } = saved;
       res.json({ health: safe });
-    } catch (error) {
-      if (error instanceof DriverNotFoundError) res.status(404).json({ error: 'Not found' });
-      else res.status(400).json({ error: 'Driver health request failed' });
+    } catch (error: any) {
+      if (error?.code === 'LGPD_CONSENT_REQUIRED') {
+        res.status(400).json({ code: 'LGPD_CONSENT_REQUIRED', error: error.message });
+      } else if (error instanceof DriverNotFoundError) {
+        res.status(404).json({ error: 'Not found' });
+      } else {
+        res.status(400).json({ error: 'Driver health request failed' });
+      }
     }
   });
+
+  registerDriverFormTokenRoutes(app);
 }
