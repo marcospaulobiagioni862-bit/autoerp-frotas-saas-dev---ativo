@@ -21,6 +21,8 @@ export interface Contract {
   templateId?: string;
   generatedPdfUrl?: string;
   signedContractUrl?: string;
+  /** Read-only list projection of current, non-archived SIGNED_EVIDENCE. */
+  hasSignedEvidence?: boolean;
   signatureRequired?: boolean;
   notes?: string;
   isArchived: boolean;
@@ -45,7 +47,7 @@ export interface ContractTemplate {
 }
 
 export type ContractArtifactType = 'GENERATED_PDF' | 'GENERATED_DOCX' | 'REVIEWED_FINAL_PDF' | 'SIGNED_EVIDENCE';
-export type ContractSignatureMethod = 'SIGNED_PDF_UPLOAD' | 'GOV_BR' | 'NOTARY';
+export type ContractSignatureMethod = 'MANUAL_CONFIRMATION' | 'SIGNED_PDF_UPLOAD' | 'GOV_BR' | 'NOTARY';
 
 export interface ContractArtifact {
   id: string;

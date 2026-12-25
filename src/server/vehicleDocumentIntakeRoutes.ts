@@ -13,7 +13,9 @@ import {
   dispatchDocumentAiExtractionFromEnvironment,
   isDocumentAiRuntimeAvailableFromEnvironment,
 } from './documentAiRuntime';
+import { DocumentAiQueueService } from './documentAiQueue';
 import { MaintenancePlanTemplateAuthority } from './maintenancePlanTemplateAuthority';
+import { findVehicleIdentityConflict, vehicleIdentityConflictMessage } from './vehicleIdentityGuard';
 
 type Action = 'VIEW_VEHICLE' | 'CREATE_VEHICLE' | 'PROCESS_DOCUMENT_AI';
 const ROLES = new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','OPERATIONAL','READONLY']);
@@ -36,11 +38,12 @@ function requirePrincipal(req: Request, res: Response, action: Action): Authenti
   const principal = principalFrom(req);
   if (!principal) { res.status(401).json({ error: 'Unauthorized: Authentication required' }); return null; }
   const role = String(principal.role || '').toUpperCase();
+  if (!principal.userId || !principal.companyId || !ROLES.has(role)) { res.status(403).json({ error: 'Forbidden' }); return null; }
+  if (role === 'ADMIN') return principal;
   const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  const allowed = !!principal.userId && !!principal.companyId && ROLES.has(role) &&
-    (permissions.includes('*') || permissions.includes(action) || action === 'VIEW_VEHICLE' || WRITE_ROLES.has(role));
-  if (!allowed) { res.status(403).json({ error: 'Forbidden' }); return null; }
-  return principal;
+  if (permissions.includes('*') || permissions.includes(action)) return principal;
+  res.status(403).json({ error: 'Forbidden' });
+  return null;
 }
 function documentType(value: unknown): string {
   const normalized = typeof value === 'string' ? value.trim().toUpperCase().replace(/[-/ ]/g, '_') : '';
@@ -159,8 +162,11 @@ async function loadApprovedVehicleDraft(context: any, principal: AuthenticatedPr
   return { documentType: expectedType, fields };
 }
 function scheduleDocumentAiExtraction(companyId:string,extractionId:string):void {
-  setImmediate(()=>{ void dispatchDocumentAiExtractionFromEnvironment(companyId,extractionId,`vehicle-intake-${extractionId}`).catch(()=>{
-    console.error('AUTOERP_VEHICLE_DOCUMENT_AI_DISPATCH_FAILURE');
+  setImmediate(()=>{ void dispatchDocumentAiExtractionFromEnvironment(companyId,extractionId,`vehicle-intake-${extractionId}`).catch(async (error)=>{
+    console.error('AUTOERP_VEHICLE_DOCUMENT_AI_DISPATCH_FAILURE', error);
+    try {
+      await DocumentAiQueueService.failPendingExtraction(companyId, extractionId, 'PROVIDER_UNAVAILABLE');
+    } catch {}
   }); });
 }
 function sendError(res: Response, error: unknown): void {
@@ -169,7 +175,7 @@ function sendError(res: Response, error: unknown): void {
   if (error instanceof ConflictError) { res.status(409).json({ error: error.message || 'O cadastro por documento entrou em conflito. Atualize a análise e tente novamente.' }); return; }
   if (error instanceof VehicleDocumentIntakeAiConflictError) { res.status(409).json({ error: 'A análise do documento mudou enquanto a operação estava em andamento. Atualize a análise e tente novamente; se persistir, inicie uma nova leitura.' }); return; }
   console.error('AUTOERP_VEHICLE_DOCUMENT_INTAKE_FAILURE', error);
-  res.status(500).json({ error: 'Vehicle document intake operation failed' });
+  res.status(500).json({ error: 'Falha na operação de documento do veículo. Tente novamente.' });
 }
 
 export function registerVehicleDocumentIntakeRoutes(app: Express): void {
@@ -252,6 +258,7 @@ export function registerVehicleDocumentIntakeRoutes(app: Express): void {
           return { item: existing, reused: true };
         }
         const expectedType = String(row.document_type || '').toUpperCase();
+        if (expectedType === 'ATPV_E') throw new ConflictError('ATPV-e deve ser anexada ao veículo existente e não pode criar um novo veículo.');
         if (String(row.status) !== 'APPROVED' || !row.attachment_id || !row.approved_extraction_id ||
           String(row.approved_extraction_id) !== String(row.extraction_id) || String(row.attachment_id) !== String(row.extraction_attachment_id) ||
           String(row.extraction_status) !== 'APPROVED' || String(row.detected_document_type || '').toUpperCase().replace(/[-/ ]/g, '_') !== expectedType) throw new ConflictError();
@@ -262,17 +269,15 @@ export function registerVehicleDocumentIntakeRoutes(app: Express): void {
         const model = requiredDraftText(fields, 'model');
         const chassis = requiredDraftText(fields, 'chassis').toUpperCase();
         const fuelType = requiredDraftText(fields, 'fuel');
-        if (await vehicleRepo.findByPlate(principal.companyId, plate)) {
-          throw new ConflictError(`Já existe um veículo cadastrado com a placa ${plate}. Abra o veículo existente em vez de criar outro.`);
-        }
-        if (await vehicleRepo.findByRenavam(principal.companyId, renavam)) {
-          throw new ConflictError(`Já existe um veículo cadastrado com o RENAVAM ${renavam}. Abra o veículo existente em vez de criar outro.`);
-        }
-        if (chassis) {
-          const duplicateChassis: any = await tx.execute(sql`SELECT id FROM vehicles WHERE company_id=${principal.companyId} AND chassis=${chassis} AND is_archived=false LIMIT 1`);
-          if (duplicateChassis.rows?.[0]) {
-            throw new ConflictError('Já existe um veículo cadastrado com este chassi. Abra o veículo existente em vez de criar outro.');
-          }
+        const identityConflict = await findVehicleIdentityConflict(
+          context,
+          principal.companyId,
+          plate,
+          renavam,
+          chassis,
+        );
+        if (identityConflict) {
+          throw new ConflictError(vehicleIdentityConflictMessage(identityConflict));
         }
         const attachmentRepo = context.getAttachmentRepo();
         const source = await attachmentRepo.findByIdForCompany(principal.companyId, String(row.attachment_id));
@@ -280,14 +285,62 @@ export function registerVehicleDocumentIntakeRoutes(app: Express): void {
           source.contentState !== 'AVAILABLE' || !source.storageKey || !source.checksum ||
           (source.storageProvider !== 'SERVER_FS' && source.storageProvider !== 'R2')) throw new ConflictError();
         const now = new Date().toISOString();
+        const rawOwner = typeof fields.ownerName === 'string' ? fields.ownerName.trim() : '';
+        let intakeOwnerType = 'COMPANY';
+        let intakePossessionType = 'PROPRIO';
+        let intakeFinRestriction = 'NONE';
+        let intakeFinInstitution: string | undefined = undefined;
+        let intakeSne = 'COBERTO_CNPJ';
+        if (rawOwner.toUpperCase().includes('BRADESCO')) {
+          intakeOwnerType = 'FINANCED_LEASING';
+          intakePossessionType = 'FINANCIAMENTO_LEASING';
+          intakeFinRestriction = 'ARRENDAMENTO_MERCANTIL';
+          intakeFinInstitution = 'Banco Bradesco Financiamentos S.A.';
+          intakeSne = 'DESCOBERTO_BANCO_LEASING';
+        } else if (rawOwner.toUpperCase().includes('MARCOS PAULO')) {
+          intakeOwnerType = 'PARTNER';
+          intakePossessionType = 'CESSAO_SOCIO';
+          intakeFinRestriction = 'NONE';
+          intakeSne = 'PENDENTE_CPF_TITULAR';
+        } else if (rawOwner && !rawOwner.toUpperCase().includes('TRIFLEX')) {
+          intakeOwnerType = 'THIRD_PARTY';
+          intakePossessionType = 'SUBLOCACAO_TERCEIRO';
+          intakeFinRestriction = 'NONE';
+          intakeSne = 'DESCOBERTO_TERCEIRO';
+        }
+
         const created = await vehicleRepo.create({
           id: randomUUID(), companyId: principal.companyId, plate, brand, model, version: completion.version,
           yearFabrication: draftYear(fields, 'manufactureYear'), yearModel: draftYear(fields, 'modelYear'),
           color: completion.color, renavam, chassis, currentKm: completion.currentKm, nextMaintenanceKm: completion.nextMaintenanceKm,
           fuelType, category: completion.category, acquisitionValue: completion.acquisitionValue, currentValue: completion.currentValue,
-          rentalValueBase: completion.rentalValueBase, status: VehicleStatus.AVAILABLE,
-          notes: [typeof fields.ownerName === 'string' && fields.ownerName.trim() ? `Titular no documento: ${fields.ownerName.trim()}` : '', completion.notes||''].filter(Boolean).join(' | ')||undefined,
+          rentalValueBase: completion.rentalValueBase,
+          ownerType: intakeOwnerType,
+          ownerName: rawOwner || undefined,
+          possessionType: intakePossessionType,
+          financialRestriction: intakeFinRestriction,
+          financialInstitution: intakeFinInstitution,
+          sneCoverageStatus: intakeSne,
+          status: VehicleStatus.AVAILABLE,
+          notes: completion.notes || undefined,
           isArchived: false, createdAt: now, updatedAt: now,
+        });
+
+        await vehicleRepo.createOwnershipHistory({
+          id: randomUUID(),
+          companyId: principal.companyId,
+          vehicleId: created.id,
+          ownerType: intakeOwnerType,
+          ownerName: rawOwner || 'Empresa (Cadastro)',
+          possessionType: intakePossessionType,
+          financialRestriction: intakeFinRestriction,
+          financialInstitution: intakeFinInstitution,
+          effectiveFrom: now,
+          effectiveTo: undefined,
+          reason: 'INTAKE_CRLV_APROVADO',
+          documentAttachmentId: source.id,
+          createdBy: principal.userId,
+          createdAt: now,
         });
         const promoted = await attachmentRepo.create({
           id: randomUUID(), companyId: principal.companyId, entityName: 'Vehicle', entityType: 'Vehicle', entityId: created.id,
@@ -302,7 +355,7 @@ export function registerVehicleDocumentIntakeRoutes(app: Express): void {
         const available = await vehicleRepo.updateForCompany(principal.companyId, created.id, { status: VehicleStatus.AVAILABLE, updatedAt: now });
         if (!available) throw new NotFoundError();
         const consumed: any = await tx.execute(sql`
-          UPDATE vehicle_document_intakes SET vehicle_id=${created.id}, consumed_at=${now}, updated_at=${now}
+          UPDATE vehicle_document_intakes SET status='CONSUMED', vehicle_id=${created.id}, consumed_at=${now}, updated_at=${now}
           WHERE company_id=${principal.companyId} AND id=${intakeId} AND status='APPROVED' AND consumed_at IS NULL AND vehicle_id IS NULL
           RETURNING id
         `);

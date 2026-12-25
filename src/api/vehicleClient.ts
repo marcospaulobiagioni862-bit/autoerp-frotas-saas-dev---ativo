@@ -1,10 +1,14 @@
-import type { Vehicle, KmRecord } from '../types/entities';
+import { markBusinessError } from './apiErrorPresentation';
+import type { Vehicle, KmRecord, VehicleOwnershipHistory } from '../types/entities';
+import type { VehicleDetailedSummary } from '../domain/services/VehicleLegacyDetailsBridge';
 import { VehicleStatus } from '../types/enums';
+import { cachedRead, invalidateCache } from './requestCache';
 
 export class VehicleApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'VehicleApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -41,11 +45,12 @@ function validateKmRecord(value: unknown): KmRecord {
 
 async function apiError(response: Response): Promise<VehicleApiError> {
   let message = `Vehicle request failed (${response.status})`;
+  let exibivel = false;
   try {
     const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string' && payload.error) message = payload.error;
+    if (typeof payload.error === 'string' && payload.error) { message = payload.error; exibivel = payload.exibivel === true; }
   } catch {}
-  return new VehicleApiError(response.status, message);
+  return new VehicleApiError(response.status, message, exibivel);
 }
 
 export interface VehicleUpdateInput {
@@ -64,6 +69,17 @@ export interface VehicleUpdateInput {
   acquisitionValue?: number;
   currentValue?: number;
   rentalValueBase?: number;
+  ownerType?: string;
+  ownerName?: string;
+  ownerDocument?: string;
+  possessionType?: string;
+  financialRestriction?: string;
+  financialInstitution?: string;
+  crlvExerciseYear?: number;
+  registrationCity?: string;
+  registrationState?: string;
+  claSecurityCode?: string;
+  ownershipChangeReason?: string;
   notes?: string;
 }
 
@@ -118,6 +134,17 @@ export interface VehicleCrlvMaintenanceHandoffResult {
   reused: boolean;
 }
 
+export interface VehicleIdentityCheckResult {
+  exists: boolean;
+  item: Vehicle | null;
+  matches?: {
+    plate: boolean;
+    renavam: boolean;
+    chassis: boolean;
+  };
+  historical?: boolean;
+}
+
 export interface VehicleSaleInput {
   saleDate: string;
   reason: string;
@@ -127,6 +154,8 @@ export interface VehicleSaleInput {
   notes: string;
   buyerName: string;
   buyerDocument: string;
+  buyerPhone?: string;
+  buyerEmail?: string;
 }
 
 export interface VehicleArchiveInput {
@@ -134,18 +163,26 @@ export interface VehicleArchiveInput {
   reason: string;
 }
 
+export interface VehicleRestoreInput {
+  restoreDate: string;
+  reason: string;
+}
+
 export interface VehicleLifecycleEvent {
   id: string;
-  action: 'SOLD' | 'ARCHIVED';
+  action: 'SOLD' | 'ARCHIVED' | 'RESTORED';
   effectiveDate: string;
   reason: string;
   disposalType?: string;
   saleValue?: number;
   buyerName?: string;
   buyerDocument?: string;
+  buyerPhone?: string;
+  buyerEmail?: string;
   finalKm?: number;
   notes?: string;
   createdBy?: string;
+  createdByName?: string;
   createdAt: string;
 }
 
@@ -159,6 +196,11 @@ export interface VehicleArchiveResult {
   lifecycle: VehicleLifecycleEvent;
 }
 
+export interface VehicleRestoreResult {
+  item: Vehicle;
+  lifecycle: VehicleLifecycleEvent;
+}
+
 export interface VehicleLifecycleHistoryResult {
   item: Vehicle;
   lifecycle: VehicleLifecycleEvent[];
@@ -168,14 +210,17 @@ function validateLifecycle(value: unknown): VehicleLifecycleEvent {
   const item = asRecord(value);
   if (
     typeof item.id !== 'string' ||
-    (item.action !== 'SOLD' && item.action !== 'ARCHIVED') ||
+    (item.action !== 'SOLD' && item.action !== 'ARCHIVED' && item.action !== 'RESTORED') ||
     typeof item.effectiveDate !== 'string' ||
     typeof item.reason !== 'string' ||
     typeof item.createdAt !== 'string'
   ) throw new Error('Invalid vehicle lifecycle payload');
 
   if (item.action === 'SOLD') {
-    if (typeof item.disposalType !== 'string' || !Number.isFinite(item.saleValue) || !Number.isInteger(item.finalKm) || typeof item.notes !== 'string' || typeof item.buyerName !== 'string' || !item.buyerName.trim() || typeof item.buyerDocument !== 'string' || !item.buyerDocument.trim()) {
+    // New sales remain strict at the write boundary. The history reader is
+    // intentionally backward-compatible with legacy SOLD rows created before
+    // buyerName/buyerDocument became mandatory.
+    if (typeof item.disposalType !== 'string' || !Number.isFinite(item.saleValue) || !Number.isInteger(item.finalKm) || typeof item.notes !== 'string') {
       throw new Error('Invalid vehicle sale lifecycle payload');
     }
   }
@@ -184,18 +229,23 @@ function validateLifecycle(value: unknown): VehicleLifecycleEvent {
   if (item.finalKm !== undefined && !Number.isInteger(item.finalKm)) throw new Error('Invalid vehicle lifecycle payload');
   if (item.buyerName !== undefined && typeof item.buyerName !== 'string') throw new Error('Invalid vehicle lifecycle payload');
   if (item.buyerDocument !== undefined && typeof item.buyerDocument !== 'string') throw new Error('Invalid vehicle lifecycle payload');
+  if (item.buyerPhone !== undefined && typeof item.buyerPhone !== 'string') throw new Error('Invalid vehicle lifecycle payload');
+  if (item.buyerEmail !== undefined && typeof item.buyerEmail !== 'string') throw new Error('Invalid vehicle lifecycle payload');
   if (item.notes !== undefined && typeof item.notes !== 'string') throw new Error('Invalid vehicle lifecycle payload');
   if (item.createdBy !== undefined && typeof item.createdBy !== 'string') throw new Error('Invalid vehicle lifecycle payload');
+  if (item.createdByName !== undefined && typeof item.createdByName !== 'string') throw new Error('Invalid vehicle lifecycle payload');
   return item as unknown as VehicleLifecycleEvent;
 }
 
 export class VehicleClient {
   static async list(): Promise<Vehicle[]> {
-    const response = await fetch('/api/fleet/vehicles', { credentials: 'include' });
-    if (!response.ok) throw await apiError(response);
-    const payload = asRecord(await response.json());
-    if (!Array.isArray(payload.items)) throw new Error('Invalid vehicle list');
-    return payload.items.map(validateVehicle);
+    return cachedRead('vehicles:list', async () => {
+        const response = await fetch('/api/fleet/vehicles', { credentials: 'include' });
+        if (!response.ok) throw await apiError(response);
+        const payload = asRecord(await response.json());
+        if (!Array.isArray(payload.items)) throw new Error('Invalid vehicle list');
+        return payload.items.map(validateVehicle);
+    });
   }
 
   static async listArchived(): Promise<Vehicle[]> {
@@ -212,6 +262,29 @@ export class VehicleClient {
     return validateVehicle(asRecord(await response.json()).item);
   }
 
+  static async checkIdentity(input: { plate?: string; renavam?: string; chassis?: string }): Promise<VehicleIdentityCheckResult> {
+    const params = new URLSearchParams();
+    if (input.plate) params.set('plate', input.plate);
+    if (input.renavam) params.set('renavam', input.renavam);
+    if (input.chassis) params.set('chassis', input.chassis);
+    const response = await fetch(`/api/fleet/vehicles/identity-check?${params.toString()}`, { credentials: 'include' });
+    if (!response.ok) throw await apiError(response);
+    const payload = asRecord(await response.json());
+    if (typeof payload.exists !== 'boolean') throw new Error('Invalid vehicle identity response');
+    if (!payload.exists) return { exists: false, item: null };
+    const matchesRaw = asRecord(payload.matches);
+    return {
+      exists: true,
+      item: validateVehicle(payload.item),
+      matches: {
+        plate: Boolean(matchesRaw.plate),
+        renavam: Boolean(matchesRaw.renavam),
+        chassis: Boolean(matchesRaw.chassis),
+      },
+      historical: Boolean(payload.historical),
+    };
+  }
+
   static async lifecycle(id: string): Promise<VehicleLifecycleHistoryResult> {
     const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(id)}/lifecycle`, { credentials: 'include' });
     if (!response.ok) throw await apiError(response);
@@ -221,6 +294,7 @@ export class VehicleClient {
   }
 
   static async create(input: VehicleCreateInput): Promise<Vehicle> {
+    invalidateCache('vehicles');
     const response = await fetch('/api/fleet/vehicles', {
       method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     });
@@ -229,6 +303,7 @@ export class VehicleClient {
   }
 
   static async update(id: string, input: VehicleUpdateInput): Promise<Vehicle> {
+    invalidateCache('vehicles');
     const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(id)}`, {
       method: 'PATCH', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     });
@@ -263,6 +338,7 @@ export class VehicleClient {
   }
 
   static async changeStatus(id: string, status: VehicleStatus, reason?: string): Promise<Vehicle> {
+    invalidateCache('vehicles');
     const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(id)}/status`, {
       method: 'PATCH', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status, reason }),
     });
@@ -280,7 +356,17 @@ export class VehicleClient {
   }
 
   static async archive(id: string, input: VehicleArchiveInput): Promise<VehicleArchiveResult> {
+    invalidateCache('vehicles');
     const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(id)}/archive`, {
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    });
+    if (!response.ok) throw await apiError(response);
+    const payload = asRecord(await response.json());
+    return { item: validateVehicle(payload.item), lifecycle: validateLifecycle(payload.lifecycle) };
+  }
+
+  static async restore(id: string, input: VehicleRestoreInput): Promise<VehicleRestoreResult> {
+    const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(id)}/restore`, {
       method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     });
     if (!response.ok) throw await apiError(response);
@@ -297,6 +383,7 @@ export class VehicleClient {
   }
 
   static async recordKm(vehicleId: string, input: VehicleKmInput): Promise<VehicleKmResult> {
+    invalidateCache('vehicles');
     const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(vehicleId)}/km-records`, {
       method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     });
@@ -306,6 +393,7 @@ export class VehicleClient {
   }
 
   static async recordKmBatch(input: VehicleKmBatchInput): Promise<VehicleKmBatchResult> {
+    invalidateCache('vehicles');
     const response = await fetch('/api/fleet/vehicles/km-records/batch', {
       method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     });
@@ -318,5 +406,30 @@ export class VehicleClient {
         return { record: validateKmRecord(item.record), vehicle: validateVehicle(item.vehicle) };
       }),
     };
+  }
+
+  static async listOwnershipHistory(vehicleId: string): Promise<VehicleOwnershipHistory[]> {
+    const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(vehicleId)}/ownership-history`, { credentials: 'include' });
+    if (!response.ok) throw await apiError(response);
+    const payload = asRecord(await response.json());
+    if (!Array.isArray(payload.items)) throw new Error('Invalid ownership history list');
+    return payload.items as VehicleOwnershipHistory[];
+  }
+
+  static async getDetailsSummary(vehicleId: string): Promise<VehicleDetailedSummary> {
+    const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(vehicleId)}/details-summary`, { credentials: 'include' });
+    if (!response.ok) throw await apiError(response);
+    const payload = asRecord(await response.json());
+    if (!payload.summary || typeof payload.summary !== 'object') throw new Error('Invalid vehicle details summary');
+    return payload.summary as unknown as VehicleDetailedSummary;
+  }
+
+  static async delete(id: string): Promise<void> {
+    invalidateCache('vehicles');
+    const response = await fetch(`/api/fleet/vehicles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    if (!response.ok) throw await apiError(response);
   }
 }

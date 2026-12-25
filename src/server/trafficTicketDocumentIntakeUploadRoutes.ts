@@ -58,7 +58,7 @@ export function registerTrafficTicketDocumentIntakeUploadRoutes(
       const mime=String(req.get('content-type')||'').split(';',1)[0].trim().toLowerCase();
       if(!ALLOWED_MIME_TYPES.has(mime))throw new ValidationError();
       if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new ValidationError();
-      if(req.body.length>MAX_ATTACHMENT_BYTES){res.status(413).json({error:'Attachment too large'});return;}
+      if(req.body.length>MAX_ATTACHMENT_BYTES){res.status(413).json({error:'O arquivo passa do tamanho máximo permitido.'});return;}
       const detected=detectedMime(req.body);if(!detected||detected!==canonicalMime(mime))throw new ValidationError();
 
       await UnitOfWork.run(principal.companyId,async context=>{

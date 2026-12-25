@@ -1,3 +1,4 @@
+import { confirmDiscardUnsavedChanges, clearAllUnsavedChanges } from '../app/unsavedChangesAuthority';
 import React, { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { LoginView } from '../components/auth/LoginView';
 import {
@@ -5,9 +6,11 @@ import {
   AuthUser,
   createAuthSessionClient,
   LoginCredentials,
+  LoginResult,
   resolveEmbeddedAuthUser,
 } from '../hooks/useAuth';
 import { createSessionAwareFetch } from './sessionExpiry';
+import { invalidateAllCache } from '../api/requestCache';
 
 interface AuthProviderProps {
   children: ReactNode;
@@ -20,6 +23,20 @@ function isViteDevelopmentRuntime(): boolean {
     };
   };
   return viteImportMeta.env?.DEV === true;
+}
+
+export async function executeLogout(
+  client: { logout: () => Promise<void> },
+  onCleared: () => void,
+): Promise<void> {
+  if (!confirmDiscardUnsavedChanges()) return;
+  clearAllUnsavedChanges();
+  try {
+    await client.logout();
+  } finally {
+    invalidateAllCache();
+    onCleared();
+  }
 }
 
 export function AuthProvider({ children }: AuthProviderProps) {
@@ -63,17 +80,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
     };
   }, [client, embeddedDevelopmentUser]);
 
-  const login = useCallback(async (credentials: LoginCredentials) => {
-    const authenticatedUser = await client.login(credentials);
-    setUser(authenticatedUser);
+  const login = useCallback(async (credentials: LoginCredentials): Promise<LoginResult> => {
+    const result = await client.login(credentials);
+    if (!('requiresCompanySelection' in result && result.requiresCompanySelection)) {
+      setUser(result as AuthUser);
+    }
+    return result;
   }, [client]);
 
   const logout = useCallback(async () => {
-    try {
-      await client.logout();
-    } finally {
-      setUser(null);
-    }
+    await executeLogout(client, () => setUser(null));
   }, [client]);
 
   useEffect(() => {
@@ -97,8 +113,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   if (isRestoring) {
     return (
-      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-6" aria-live="polite">
-        <div className="rounded-xl border border-slate-200 bg-white px-6 py-5 text-sm text-slate-600 shadow-sm">
+      <main className="min-h-screen bg-graphite-50 flex items-center justify-center p-6" aria-live="polite">
+        <div className="rounded-xl border border-graphite-200 bg-white px-6 py-5 text-sm text-graphite-600 shadow-sm">
           Verificando sessão segura...
         </div>
       </main>
@@ -109,12 +125,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return <LoginView onLogin={login} />;
   }
 
+  const updateUserProfile = (patch: { name?: string; phone?: string | null; avatarUrl?: string | null }) => {
+    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
   return (
     <AuthContext.Provider
       value={{
         user,
         authMode: embeddedDevelopmentUser ? 'development-mock' : 'server-session',
         logout,
+        updateUserProfile,
       }}
     >
       {children}

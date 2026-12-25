@@ -32,8 +32,9 @@ import {
   accountReceivables,
   financialAccounts,
   financialTransactions,
+  financialCategories,
 } from './schema';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, lt, sql } from 'drizzle-orm';
 
 export interface UnitOfWorkOptions {
   financialPeriodLock?: 'SHARED' | 'EXCLUSIVE';
@@ -63,11 +64,48 @@ export class UnitOfWork {
       await tx.execute(sql`SELECT set_config('app.current_tenant', ${companyId}, true)`);
       await applyFinancialPeriodLock(tx,companyId,options?.financialPeriodLock);
       const txContext:any={
+        // Le da tabela propria, e NAO de audit_logs. Sem fallback de proposito:
+        // fallback manteria viva a dependencia que o AUTOERP-24 existe para
+        // cortar. O historico foi migrado pela 0086_settlement_compositions.
+        //
+        // A checagem de "mais de uma linha" desapareceu porque a chave primaria
+        // composta (company_id, transaction_id) torna a duplicata impossivel -
+        // antes ela so era detectada aqui, e bloqueava o estorno para sempre.
+        findSettlementComposition: async (transactionId: string) => {
+          const result = await tx.execute(sql`SELECT composition FROM settlement_compositions WHERE company_id=${companyId} AND transaction_id=${transactionId}`);
+          if (!result.rows?.length) return null;
+          const raw = result.rows[0].composition;
+          const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          if (value?.version !== 1 || value.transactionId !== transactionId) throw new Error('Composição da liquidação inválida');
+          return value;
+        },
+        saveSettlementComposition: async (composition: any) => {
+          await tx.execute(sql`
+            INSERT INTO settlement_compositions (company_id, transaction_id, obligation_id, composition, created_at)
+            VALUES (${companyId}, ${composition.transactionId}, ${composition.obligationId}, ${JSON.stringify(composition)}::jsonb, now())
+            ON CONFLICT (company_id, transaction_id) DO NOTHING
+          `);
+        },
+        findLastReceivableSettlementDate: async (obligationId: string) => {
+          const result = await tx.execute(sql`
+            SELECT transaction_date
+            FROM financial_transactions
+            WHERE company_id = ${companyId}
+              AND receivable_id = ${obligationId}
+              AND type = 'INCOME'
+              AND COALESCE(is_reversed, false) = false
+            ORDER BY transaction_date DESC, created_at DESC
+            LIMIT 1
+          `);
+          const value = result.rows?.[0]?.transaction_date;
+          return typeof value === 'string' ? value.slice(0, 10) : value ? String(value).slice(0, 10) : null;
+        },
         getDriverRepo:()=>new PostgresDriverRepository(tx),
         getVehicleRepo:()=>new PostgresVehicleRepository(tx),
         getKmRecordRepo:()=>new PostgresKmRecordRepository(tx),
         getReceivableRepo:()=>new PostgresAccountReceivableRepository(tx,companyId),
         getPayableRepo:()=>new PostgresAccountPayableRepository(tx,companyId),
+        getFinancialCategories:async()=>await tx.select().from(financialCategories).where(eq(financialCategories.companyId,companyId)),
         getTransactionRepo:()=>new PostgresFinancialTransactionRepository(tx,companyId),
         getAccountRepo:()=>new PostgresFinancialAccountRepository(tx,companyId),
         getPaymentMethodRepo:()=>new PostgresPaymentMethodRepository(tx,companyId),
@@ -102,6 +140,11 @@ export class UnitOfWork {
             .where(and(eq(accountPayables.companyId,companyId),eq(accountPayables.id,id)))
             .for('update').limit(1);
           return rows[0]||null;
+        },
+        findPreviousPayableInstallmentsForUpdate:async(groupId:string,installmentNumber:number)=>{
+          return await tx.select().from(accountPayables)
+            .where(and(eq(accountPayables.companyId,companyId),eq(accountPayables.installmentGroupId,groupId),lt(accountPayables.installmentNumber,installmentNumber)))
+            .orderBy(accountPayables.installmentNumber).for('update');
         },
         findFinancialAccountByIdWithLock:async(id:string)=>{
           const rows=await tx.select().from(financialAccounts)

@@ -13,9 +13,10 @@ import {
   VehicleDocumentIntakeReviewSyncError,
   syncVehicleDocumentIntakeHumanReview,
 } from './vehicleDocumentIntakeAiReviewSync';
-import { DOCUMENT_AI_MAX_ATTEMPTS } from './documentAiQueue';
+import { DOCUMENT_AI_MAX_ATTEMPTS, DocumentAiQueueService } from './documentAiQueue';
 import { configuredDocumentAiStorageProvider, isDocumentAiAttachmentEligible } from './documentAiAttachmentPolicy';
 import { createDocumentAiAttachmentStatusSnapshot, createDocumentAiObservabilitySnapshot } from './documentAiObservability';
+import { dispatchDocumentAiExtractionFromEnvironment } from './documentAiRuntime';
 
 const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
 const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
@@ -42,7 +43,14 @@ function requirePrincipal(req: Request, res: Response, write = false): Authentic
     res.status(403).json({ error: 'Forbidden' });
     return null;
   }
-  if (write && !WRITE_ROLES.has(role) && !principal.permissions?.includes('*') && !principal.permissions?.includes('PROCESS_DOCUMENT_AI')) {
+  if (role === 'ADMIN') return principal;
+  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
+  if (permissions.includes('*')) return principal;
+  if (write && !permissions.includes('PROCESS_DOCUMENT_AI')) {
+    res.status(403).json({ error: 'Forbidden' });
+    return null;
+  }
+  if (!write && !permissions.includes('VIEW_DOCUMENT') && !permissions.includes('PROCESS_DOCUMENT_AI')) {
     res.status(403).json({ error: 'Forbidden' });
     return null;
   }
@@ -284,6 +292,15 @@ export function registerDocumentAiRoutes(app: Express): void {
         }
         return { item: existing, created: false };
       });
+      if (result.created && result.item) {
+        void dispatchDocumentAiExtractionFromEnvironment(principal.companyId, result.item.id, 'doc-ai-inline')
+          .catch(async (err) => {
+            console.error('AUTOERP_DOCUMENT_AI_INLINE_DISPATCH_FAILURE', err);
+            try {
+              await DocumentAiQueueService.failPendingExtraction(principal.companyId, result.item.id, 'PROVIDER_UNAVAILABLE');
+            } catch {}
+          });
+      }
       res.status(result.created ? 201 : 200).json(result);
     } catch (error) {
       sendError(res, error);
@@ -549,20 +566,27 @@ export function registerDocumentAiRoutes(app: Express): void {
         if (!current) throw new DocumentAiNotFoundError();
 
         const targetStatus = input.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
-        if (current.status === targetStatus) {
-          const samePayload =
-            stableJson(current.corrections ?? {}) === stableJson(input.corrections) &&
-            (current.reviewNotes ?? null) === input.notes;
-          if (!samePayload) throw new DocumentAiConflictError();
-          await syncDocumentIntakeHumanReview(context, principal, {
-            id: current.id,
-            attachmentId: current.attachmentId,
-            status: targetStatus,
-            detectedDocumentType: current.detectedDocumentType,
-          }, new Date().toISOString());
-          return { item: current, idempotent: true };
+
+        if (current.status === 'APPROVED' || current.status === 'REJECTED') {
+          if (current.status === targetStatus) {
+            const samePayload =
+              stableJson(current.corrections ?? {}) === stableJson(input.corrections) &&
+              (current.reviewNotes ?? null) === input.notes;
+            if (samePayload) {
+              await syncDocumentIntakeHumanReview(context, principal, {
+                id: current.id,
+                attachmentId: current.attachmentId,
+                status: targetStatus,
+                detectedDocumentType: current.detectedDocumentType,
+              }, new Date().toISOString());
+              return { item: current, idempotent: true };
+            }
+          }
+          throw new DocumentAiConflictError();
         }
-        if (current.status !== 'REVIEW_REQUIRED') throw new DocumentAiConflictError();
+
+        const validReviewStatuses = new Set(['REVIEW_REQUIRED', 'COMPLETED']);
+        if (!validReviewStatuses.has(current.status)) throw new DocumentAiConflictError();
 
         const now = new Date().toISOString();
         const updatedRows = await tx.update(documentAiExtractions).set({
@@ -576,7 +600,6 @@ export function registerDocumentAiRoutes(app: Express): void {
         }).where(and(
           eq(documentAiExtractions.companyId, principal.companyId),
           eq(documentAiExtractions.id, id),
-          eq(documentAiExtractions.status, 'REVIEW_REQUIRED'),
         )).returning();
         const updated = updatedRows[0];
         if (!updated) throw new DocumentAiConflictError();

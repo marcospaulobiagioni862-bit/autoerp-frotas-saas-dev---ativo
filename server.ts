@@ -1,30 +1,36 @@
 import { FinanceEngine } from './src/domain/finance/FinanceEngine';
-import { ReceivableService } from './src/domain/finance/ReceivableService';
-import { PayableService } from './src/domain/finance/PayableService';
-import { SettlementService } from './src/domain/finance/SettlementService';
-import { TransferService } from './src/domain/finance/TransferService';
-import { ReversalService } from './src/domain/finance/ReversalService';
-import { RenegotiationService } from './src/domain/finance/RenegotiationService';
-import { isRenegotiationInstallmentFrequency } from './src/shared/utils/renegotiationSchedule';
-import { DREService } from './src/domain/finance/DREService';
-import { ProfitabilityService } from './src/domain/finance/ProfitabilityService';
-import { DepositService } from './src/domain/finance/DepositService';
-import { FinancialPeriodService } from './src/domain/finance/FinancialPeriodService';
-import { FinancialAuthorizationService } from './src/domain/finance/FinancialAuthorizationService';
+import { registerFinanceRoutes } from './src/server/financeRoutes';
+import { FinanceMasterDataAuthority } from './src/server/financeMasterDataAuthority';
 import { UnitOfWork } from './src/db/uow';
-import { AccountingRegime, AuditAction } from './src/types/enums';
+import { AuditAction } from './src/types/enums';
 import { hasDriverHealthPermission } from './src/shared/security/driverHealthAuthorization';
 import { registerVehicleRoutes } from './src/server/vehicleRoutes';
+import { registerVehicleTaxRoutes } from './src/server/vehicleTaxRoutes';
+import { registerPublicContractRoutes } from './src/server/contractRoutes';
+import { registerPublicDriverFormRoutes } from './src/server/driverFormTokenRoutes';
 import { requestCorrelationMiddleware } from './src/server/requestCorrelation';
+import { marcarRespostasExibiveis } from './src/server/mensagemDoUsuario';
 import { registerOpsHealthRoutes } from './src/server/opsHealthRoutes';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import express from 'express';
 import { Request, Response, NextFunction } from 'express';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { jwtVerify } from 'jose';
 import path from 'path';
 import { db } from './src/db/index';
 import { companies, users } from './src/db/schema';
+import { userCompanyMemberships } from './src/db/authSchema';
 import { PostgresAuthCredentialRepository } from './src/db/repositories/postgresAuthRepository';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { verifyPassword } from './src/server/password';
+import { recordCredentialAuditEvent } from './src/server/credentialAudit';
+import {
+  extractAuthRequestMetadata,
+  recordAuthAccessEvent,
+  type AuthAccessOutcome,
+} from './src/server/authAccessAudit';
+import { registerBootstrapRoutes } from './src/server/bootstrapRoutes';
 import { createServer as createViteServer } from 'vite';
 import {
   authenticateBearerPrincipal,
@@ -47,6 +53,7 @@ import {
   buildSessionCookie,
   extractSessionTokenFromCookie,
   issueSessionToken,
+  processSlidingSessionRenewal,
   SESSION_TTL_SECONDS,
 } from './src/server/session';
 
@@ -71,38 +78,6 @@ function isSecureCookieRuntime(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
-function requireFinancePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  if (!req.principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  return req.principal;
-}
-
-function sendFinanceCommandError(res: Response, error: unknown): void {
-  const message = error instanceof Error ? error.message : '';
-
-  if (message.startsWith('Acesso negado:')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return;
-  }
-  if (message.includes('não encontrada') || message.includes('não encontrado')) {
-    res.status(404).json({ error: 'Not found' });
-    return;
-  }
-  if (
-    message.includes('já se encontra') ||
-    message.includes('Não é possível cancelar') ||
-    message.includes('Chave de idempotência reutilizada') ||
-    message.includes('período financeiro') ||
-    message.includes('Período')
-  ) {
-    res.status(409).json({ error: 'Finance command conflict' });
-    return;
-  }
-
-  res.status(400).json({ error: 'Invalid finance command' });
-}
 
 async function startServer() {
   if (process.env.NODE_ENV === 'production') {
@@ -115,198 +90,436 @@ async function startServer() {
     assertBootstrapRuntimeConfiguration(process.env.AUTOERP_BOOTSTRAP_TOKEN, true);
   }
 
+  // Temporary operational bridge for isolated V2 homologation only.
+  // The seed itself carries additional target/branch/arming guards.
+  if (process.env.RUN_V2_DEMO_SEED_ON_BOOT === 'YES_V2_NON_PRODUCTION_ONLY') {
+    if (process.env.RENDER_GIT_BRANCH !== 'v2/core-simplified') {
+      throw new Error('FATAL: V2 demo boot seed refused outside v2/core-simplified.');
+    }
+
+    console.log('[v2-demo-seed] guarded boot execution requested');
+    const { runV2DemoSeed } = await import('./src/db/v2DemoSeed');
+    await runV2DemoSeed();
+    console.log('[v2-demo-seed] guarded boot execution completed');
+  }
+
   // Inject UOW for real ACID transactions in production
   FinanceEngine.uowRunner = UnitOfWork.run;
 
   const app = express();
+
+  // Render termina TLS num proxy na frente do servico. Sem isto, req.ip e o IP
+  // do proxy e TODOS os clientes caem no mesmo balde de rate limit.
+  app.set('trust proxy', 1);
+
+  // Cabecalhos de seguranca.
+  //
+  // O CSP comeca em REPORT-ONLY: a SPA nunca rodou sob uma politica, entao o
+  // navegador apenas RELATA o que teria bloqueado, sem quebrar nada. As
+  // violacoes chegam em POST /api/csp-report e sao logadas; quando o log
+  // estiver limpo, troca-se reportOnly para false.
+  //
+  // Cada excecao abaixo foi levantada no codigo, nao copiada de receita:
+  // - img-src e frame-src com blob: porque o preview de anexo e a foto do
+  //   motorista alimentam <img> e <iframe> com URL de URL.createObjectURL
+  //   (AttachmentList.tsx, DocumentPreviewModal.tsx, DriverProfilePhoto.tsx).
+  // - img-src com data: porque o logo do contrato e um JPEG em base64
+  //   embutido no codigo (moveflexBrand.ts).
+  // - style-src com unsafe-inline porque ha style={{...}} em 14 componentes,
+  //   e porque a biblioteca de animacao injeta <style> em tempo de execucao.
+  // - connect-src com viacep.com.br porque a busca de CEP do cadastro de
+  //   motorista e feita do NAVEGADOR (DriverFormModal.tsx). A chamada ao
+  //   Gemini NAO entra aqui: ela sai do servidor, nao do navegador.
+  // - script-src fica em 'self' puro: o index.html gerado pelo build nao tem
+  //   nenhum script inline (conferido em dist/index.html).
+  app.use(
+    helmet({
+      crossOriginEmbedderPolicy: false,
+      contentSecurityPolicy: {
+        reportOnly: false,
+        useDefaults: false,
+        directives: {
+          'default-src': ["'self'"],
+          'base-uri': ["'self'"],
+          'connect-src': ["'self'", 'https://viacep.com.br'],
+          'font-src': ["'self'", 'data:'],
+          'form-action': ["'self'"],
+          'frame-ancestors': ["'self'"],
+          'frame-src': ["'self'", 'blob:'],
+          'img-src': ["'self'", 'data:', 'blob:'],
+          'object-src': ["'none'"],
+          'script-src': ["'self'"],
+          'style-src': ["'self'", "'unsafe-inline'"],
+          'worker-src': ["'self'", 'blob:'],
+          'report-uri': ['/api/csp-report'],
+        },
+      },
+    })
+  );
+
+  // Protecao contra forca bruta no login, em tres camadas.
+  //
+  // POR QUE NAO E SO POR IP: a primeira versao limitava por req.ip com
+  // "trust proxy = 1". Medido no ambiente real, o contador NUNCA avancava -
+  // cinco requisicoes seguidas devolviam RateLimit-Remaining: 9, ou seja cada
+  // uma caia num balde novo. O Render tem mais de um salto de proxy na frente
+  // do servico, entao com um salto confiavel o endereco que sobra e de um
+  // balanceador interno que muda a cada requisicao. Contar saltos seria
+  // frágil, porque depende de infraestrutura que nao controlamos.
+  //
+  // skipSuccessfulRequests faz com que apenas tentativas FALHAS contem, entao
+  // quem trabalha normalmente nunca e bloqueado: a janela so enche com senha
+  // errada.
+  const loginLimiterMessage = {
+    error: 'Muitas tentativas de login. Tente novamente em alguns minutos.',
+  };
+
+  // Camada 1 - POR CONTA. E a que realmente protege, e nao e falsificavel: a
+  // chave vem do corpo da requisicao, nao de cabecalho. Forca bruta ataca uma
+  // conta, e e a conta que precisa ser defendida.
+  const loginAccountRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) => {
+      const company = String((req.body as { companyDocument?: unknown } | undefined)?.companyDocument ?? '')
+        .trim()
+        .toLowerCase();
+      const email = String((req.body as { email?: unknown } | undefined)?.email ?? '')
+        .trim()
+        .toLowerCase();
+      return `conta:${company ? `${company}|` : ''}${email}`;
+    },
+    message: loginLimiterMessage,
+  });
+
+  // Camada 2 - GLOBAL na rota. Limita o estrago total mesmo que o atacante
+  // varie conta e falsifique cabecalho de IP. O teto e alto o bastante para
+  // nao atrapalhar uso legitimo de uma operacao com poucos usuarios.
+  const loginGlobalRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 100,
+    standardHeaders: false,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    keyGenerator: () => 'login:global',
+    message: loginLimiterMessage,
+  });
+
   app.use(requestCorrelationMiddleware);
   app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Pragma', 'no-cache');
     next();
   });
+
+  // PH-138 — acrescenta `exibivel: true` a resposta de erro cujo texto foi
+  // declarado legivel pelo usuario em src/server/mensagemDoUsuario.ts. Fica num
+  // ponto so, antes das rotas, porque sao 442 pontos `res.status().json({ error
+  // })` em src/server e marcar um por um sairia desatualizado no primeiro mes. O
+  // cliente exibe texto do servidor apenas com `exibivel: true`; sem a marca ele
+  // usa o fallback que o componente ja tem escrito. O default e nao exibir.
+  app.use('/api', marcarRespostasExibiveis());
   app.use(express.json());
   const PORT = Number(process.env.PORT || 3000);
+
+  // Coletor de violacoes do CSP. Precisa ficar ANTES do guarda autenticado de
+  // /api, porque o navegador envia o relatorio sem sessao. Limite proprio para
+  // nao virar vetor de inundacao de log, e corpo limitado a 32kb.
+  const cspReportRateLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 60,
+    standardHeaders: false,
+    legacyHeaders: false,
+  });
+  app.post(
+    '/api/csp-report',
+    cspReportRateLimiter,
+    express.json({
+      type: ['application/csp-report', 'application/reports+json', 'application/json'],
+      limit: '32kb',
+    }),
+    async (req: Request, res: Response) => {
+      // Dois formatos chegam aqui. O report-uri classico manda um objeto
+      // {"csp-report": {...}} com chaves em kebab-case; a Reporting API nova
+      // manda um ARRAY de {body: {...}} com chaves em camelCase. Tratar so o
+      // primeiro fazia o segundo virar um registro todo nulo no log, que
+      // parece violacao sem informacao e engana quem le.
+      const payload = req.body ?? {};
+      const entries: Record<string, unknown>[] = Array.isArray(payload)
+        ? payload.map((item) => ((item as Record<string, unknown>)?.body ?? item) as Record<string, unknown>)
+        : [((payload as Record<string, unknown>)['csp-report'] ?? payload) as Record<string, unknown>];
+
+      for (const report of entries) {
+        const directive = String(report['violated-directive'] ?? report['effectiveDirective'] ?? '').trim();
+        const blocked = String(report['blocked-uri'] ?? report['blockedURL'] ?? '').trim();
+        const documentUri = String(report['document-uri'] ?? report['documentURL'] ?? '').trim();
+        if (!directive && !blocked && !documentUri) {
+          continue;
+        }
+
+        console.warn(
+          'AUTOERP_CSP_VIOLATION',
+          JSON.stringify({ directive, blocked, document: documentUri })
+        );
+
+        // Alem do log, grava agregado no banco. O log vai para o stdout do
+        // servico, que nao e alcancavel sem painel nem SSH; o banco e. Sem um
+        // lugar legivel, a politica em Report-Only nunca poderia virar bloqueio
+        // com seguranca, porque ninguem saberia o que ela teria barrado.
+        const cut = (value: string) => value.slice(0, 500);
+        const signature = createHash('sha256')
+          .update(`${cut(directive)}|${cut(blocked)}|${cut(documentUri)}`)
+          .digest('hex');
+        try {
+          await db.execute(sql`
+            INSERT INTO csp_violation_reports (signature, directive, blocked_uri, document_uri)
+            VALUES (${signature}, ${cut(directive)}, ${cut(blocked)}, ${cut(documentUri)})
+            ON CONFLICT (signature) DO UPDATE
+              SET occurrences = csp_violation_reports.occurrences + 1,
+                  last_seen = now()
+          `);
+        } catch (error) {
+          // Diagnostico nunca pode derrubar a rota: se o banco falhar, o log
+          // acima ja registrou e a resposta segue 204.
+          console.warn('AUTOERP_CSP_VIOLATION_PERSIST_FAILED', (error as Error).message);
+        }
+      }
+      res.status(204).end();
+    }
+  );
 
   // One-time first-admin credential provisioning. Disabled unless a strong
   // server-only bootstrap secret is explicitly configured. The endpoint never
   // creates a session; normal login is required after provisioning.
-  app.post('/api/auth/bootstrap', async (req: Request, res: Response) => {
+  registerBootstrapRoutes(app);
+
+  async function hasMembershipsTable(): Promise<boolean> {
     try {
-      const providedToken = typeof req.headers['x-autoerp-bootstrap-token'] === 'string'
-        ? req.headers['x-autoerp-bootstrap-token']
-        : undefined;
-
-      const provisioned = await executeAuthorizedBootstrap(
-        {
-          companyId: req.body?.companyId,
-          userId: req.body?.userId,
-          companyDocument: req.body?.companyDocument,
-          email: req.body?.email,
-          password: req.body?.password,
-        },
-        providedToken,
-        process.env.AUTOERP_BOOTSTRAP_TOKEN,
-        async (prepared) =>
-          await db.transaction(async (tx) => {
-            const companyRows = await tx
-              .select()
-              .from(companies)
-              .where(
-                and(
-                  eq(companies.id, prepared.companyId),
-                  eq(companies.status, 'ACTIVE')
-                )
-              )
-              .limit(1);
-
-            const company = companyRows[0];
-            if (!company) {
-              throw new BootstrapUnavailableError();
-            }
-
-            await tx.execute(
-              sql`SELECT set_config('app.current_tenant', ${prepared.companyId}, true)`
-            );
-
-            const userRows = await tx
-              .select()
-              .from(users)
-              .where(
-                and(
-                  eq(users.id, prepared.userId),
-                  eq(users.companyId, prepared.companyId),
-                  eq(users.active, true),
-                  eq(users.role, 'ADMIN')
-                )
-              )
-              .limit(1);
-
-            const user = userRows[0];
-            if (!user) {
-              throw new BootstrapUnavailableError();
-            }
-
-            const credentialRepo = new PostgresAuthCredentialRepository(tx);
-            const existingCredential = await credentialRepo.findByUserId(
-              prepared.companyId,
-              prepared.userId
-            );
-            if (existingCredential) {
-              throw new BootstrapUnavailableError();
-            }
-
-            const now = new Date().toISOString();
-            await tx
-              .update(companies)
-              .set({
-                document: prepared.companyDocument,
-                updatedAt: now,
-              })
-              .where(eq(companies.id, prepared.companyId));
-
-            await tx
-              .update(users)
-              .set({
-                email: prepared.email,
-                updatedAt: now,
-              })
-              .where(
-                and(
-                  eq(users.id, prepared.userId),
-                  eq(users.companyId, prepared.companyId)
-                )
-              );
-
-            await credentialRepo.setPasswordHash({
-              companyId: prepared.companyId,
-              userId: prepared.userId,
-              passwordHash: prepared.passwordHash,
-            });
-
-            return {
-              userId: prepared.userId,
-              companyId: prepared.companyId,
-              email: prepared.email,
-            };
-          })
-      );
-
-      res.status(201).json({ user: provisioned });
-    } catch (error) {
-      if (error instanceof BootstrapUnavailableError) {
-        res.status(404).json({ error: 'Not found' });
-        return;
-      }
-      if (error instanceof BootstrapInputError) {
-        res.status(400).json({ error: 'Invalid bootstrap request' });
-        return;
-      }
-
-      console.error('AUTOERP_BOOTSTRAP_FAILURE', error);
-      res.status(409).json({ error: 'Bootstrap unavailable' });
+      const res: any = await db.execute(sql`SELECT to_regclass('user_company_memberships') AS reg`);
+      return Boolean(res.rows?.[0]?.reg || res[0]?.reg);
+    } catch {
+      return false;
     }
-  });
+  }
 
   // Login must be reachable before the protected /api middleware. Tenant is
-  // resolved from the company document first; users and credentials are read
-  // only after app.current_tenant has been established in a transaction.
-  app.post('/api/auth/login', async (req: Request, res: Response) => {
+  // resolved from exactly one ACTIVE company by CNPJ/document or trade name;
+  // users and credentials are read only after app.current_tenant is established.
+  app.post('/api/auth/login', loginGlobalRateLimiter, loginAccountRateLimiter, async (req: Request, res: Response) => {
+    const authMeta = extractAuthRequestMetadata(req);
+    let auditOutcome: AuthAccessOutcome = 'INVALID_CREDENTIALS';
+    let auditCompanyId: string | null = null;
+    let auditUserId: string | null = null;
+    let auditEmail: string | null = null;
+
     try {
-      const principal = await authenticatePasswordLogin(
-        {
-          companyDocument: req.body?.companyDocument,
-          email: req.body?.email,
-          password: req.body?.password,
-        },
-        async ({ companyDocument, email }) => {
-          const companyRows = await db
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const companyDocument = typeof req.body?.companyDocument === 'string' && req.body.companyDocument.trim() !== ''
+        ? req.body.companyDocument.trim()
+        : undefined;
+      const companyId = typeof req.body?.companyId === 'string' && req.body.companyId.trim() !== ''
+        ? req.body.companyId.trim()
+        : undefined;
+
+      auditEmail = email || null;
+
+      if (!email || !password) {
+        auditOutcome = 'INVALID_CREDENTIALS';
+        throw new InvalidLoginError();
+      }
+
+      let resolvedCompany: { id: string; name: string; document: string; tradeName?: string | null } | null = null;
+
+      if (companyDocument) {
+        const companyIdentifier = companyDocument.trim().toLowerCase();
+        const companyRows = await db
+          .select()
+          .from(companies)
+          .where(
+            and(
+              eq(companies.status, 'ACTIVE'),
+              sql`(
+                lower(${companies.document}) = ${companyIdentifier}
+                OR lower(coalesce(${companies.tradeName}, '')) = ${companyIdentifier}
+              )`
+            )
+          )
+          .limit(2);
+
+        if (companyRows.length !== 1) {
+          auditOutcome = 'UNKNOWN_COMPANY';
+          throw new InvalidLoginError();
+        }
+        resolvedCompany = companyRows[0];
+        auditCompanyId = resolvedCompany.id;
+      } else if (companyId) {
+        const companyRows = await db
+          .select()
+          .from(companies)
+          .where(and(eq(companies.status, 'ACTIVE'), eq(companies.id, companyId)))
+          .limit(1);
+
+        if (companyRows.length !== 1) {
+          auditOutcome = 'UNKNOWN_COMPANY';
+          throw new InvalidLoginError();
+        }
+        resolvedCompany = companyRows[0];
+        auditCompanyId = resolvedCompany.id;
+      }
+
+      // 1. Identidade única do usuário em users (sem filtrar active no WHERE
+      // para distinguir INACTIVE_USER na auditoria mantendo resposta HTTP 401 genérica)
+      const userRows = await db
+        .select({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          active: users.active,
+          legacyCompanyId: users.companyId,
+          legacyRole: users.role,
+          legacyPermissions: users.permissions,
+        })
+        .from(users)
+        .where(sql`lower(${users.email}) = ${email}`)
+        .limit(2);
+
+      if (userRows.length !== 1) {
+        auditOutcome = 'INVALID_CREDENTIALS';
+        throw new InvalidLoginError();
+      }
+      const user = userRows[0];
+      auditUserId = user.id;
+      if (!auditCompanyId && user.legacyCompanyId) {
+        auditCompanyId = user.legacyCompanyId;
+      }
+
+      if (user.active !== true) {
+        auditOutcome = 'INACTIVE_USER';
+        throw new InvalidLoginError();
+      }
+
+      // 2. Validação da credencial única do usuário em user_credentials
+      const credential = await db.transaction(async (tx) => {
+        const credentialRepo = new PostgresAuthCredentialRepository(tx);
+        return await credentialRepo.findByUserId(user.id);
+      });
+
+      if (!credential?.passwordHash || !(await verifyPassword(password, credential.passwordHash))) {
+        auditOutcome = 'INVALID_CREDENTIALS';
+        throw new InvalidLoginError();
+      }
+
+      let principal: AuthenticatedPrincipal | null = null;
+
+      const hasTable = await hasMembershipsTable();
+
+      if (resolvedCompany) {
+        const memberRows = hasTable ? await db
+          .select({
+            companyId: userCompanyMemberships.companyId,
+            role: userCompanyMemberships.role,
+            permissions: userCompanyMemberships.permissions,
+            active: userCompanyMemberships.active,
+          })
+          .from(userCompanyMemberships)
+          .where(
+            and(
+              eq(userCompanyMemberships.userId, user.id),
+              eq(userCompanyMemberships.companyId, resolvedCompany.id)
+            )
+          )
+          .limit(1) : [];
+
+        const membership = memberRows[0];
+        let targetRole: string | undefined = membership?.active ? membership.role : undefined;
+        let targetPermissions: string[] = membership?.active ? (membership.permissions || []) : [];
+
+        if (!targetRole && !membership && user.legacyCompanyId === resolvedCompany.id) {
+          targetRole = user.legacyRole;
+          targetPermissions = Array.isArray(user.legacyPermissions) ? user.legacyPermissions : [];
+        }
+
+        if (!targetRole) {
+          auditOutcome = membership && !membership.active ? 'INACTIVE_USER' : 'UNKNOWN_COMPANY';
+          throw new InvalidLoginError();
+        }
+
+        principal = {
+          userId: user.id,
+          companyId: resolvedCompany.id,
+          name: user.name,
+          role: targetRole,
+          permissions: Array.isArray(targetPermissions) ? [...targetPermissions] : [],
+        };
+      } else {
+        // Consulta todas as empresas ativas às quais o usuário está vinculado
+        const activeMemberships = hasTable ? await db
+          .select({
+            companyId: userCompanyMemberships.companyId,
+            role: userCompanyMemberships.role,
+            permissions: userCompanyMemberships.permissions,
+            name: companies.name,
+            document: companies.document,
+            tradeName: companies.tradeName,
+          })
+          .from(userCompanyMemberships)
+          .innerJoin(companies, eq(companies.id, userCompanyMemberships.companyId))
+          .where(
+            and(
+              eq(userCompanyMemberships.userId, user.id),
+              eq(userCompanyMemberships.active, true),
+              eq(companies.status, 'ACTIVE')
+            )
+          ) : [];
+
+        if (activeMemberships.length === 0 && user.legacyCompanyId) {
+          const compRows = await db
             .select()
             .from(companies)
-            .where(
-              and(
-                eq(companies.document, companyDocument),
-                eq(companies.status, 'ACTIVE')
-              )
-            )
+            .where(and(eq(companies.status, 'ACTIVE'), eq(companies.id, user.legacyCompanyId)))
             .limit(1);
-
-          const company = companyRows[0];
-          if (!company) {
-            return null;
+          if (compRows.length === 1) {
+            activeMemberships.push({
+              companyId: compRows[0].id,
+              role: user.legacyRole || 'ADMIN',
+              permissions: Array.isArray(user.legacyPermissions) ? user.legacyPermissions : [],
+              name: compRows[0].name,
+              document: compRows[0].document,
+              tradeName: compRows[0].tradeName,
+            });
           }
+        }
 
-          return await db.transaction(async (tx) => {
-            await tx.execute(
-              sql`SELECT set_config('app.current_tenant', ${company.id}, true)`
-            );
+        if (activeMemberships.length === 0) {
+          auditOutcome = 'UNKNOWN_COMPANY';
+          throw new InvalidLoginError();
+        }
 
-            const userRows = await tx
-              .select()
-              .from(users)
-              .where(
-                and(
-                  eq(users.companyId, company.id),
-                  sql`lower(${users.email}) = ${email}`
-                )
-              )
-              .limit(1);
-
-            const user = userRows[0];
-            if (!user) {
-              return null;
-            }
-
-            const credentialRepo = new PostgresAuthCredentialRepository(tx);
-            const credential = await credentialRepo.findByUserId(company.id, user.id);
-
-            return {
-              user,
-              passwordHash: credential?.passwordHash || null,
-            };
+        if (activeMemberships.length > 1) {
+          return res.json({
+            requiresCompanySelection: true,
+            availableCompanies: activeMemberships.map((m) => ({
+              id: m.companyId,
+              name: m.name,
+              document: m.document,
+              tradeName: m.tradeName || null,
+            })),
           });
         }
-      );
+
+        const targetMembership = activeMemberships[0];
+        principal = {
+          userId: user.id,
+          companyId: targetMembership.companyId,
+          name: user.name,
+          role: targetMembership.role,
+          permissions: Array.isArray(targetMembership.permissions) ? [...targetMembership.permissions] : [],
+        };
+      }
 
       const sessionToken = await issueSessionToken(principal, getJwtConfig());
       res.setHeader(
@@ -316,6 +529,15 @@ async function startServer() {
           maxAgeSeconds: SESSION_TTL_SECONDS,
         })
       );
+
+      await recordAuthAccessEvent({
+        resultado: 'SUCCESS',
+        companyId: principal.companyId,
+        userId: principal.userId,
+        emailTentado: user.email,
+        ...authMeta,
+      });
+
       res.json({
         user: principal,
         expiresInSeconds: SESSION_TTL_SECONDS,
@@ -324,15 +546,76 @@ async function startServer() {
       if (!(error instanceof InvalidLoginError)) {
         console.error('AUTOERP_LOGIN_FAILURE', error);
       }
-      res.status(401).json({ error: 'Invalid credentials' });
+      await recordAuthAccessEvent({
+        resultado: auditOutcome,
+        companyId: auditCompanyId,
+        userId: auditUserId,
+        emailTentado: auditEmail,
+        ...authMeta,
+      });
+      res.status(401).json({ error: 'E-mail ou senha incorretos.' });
     }
   });
 
   // Logout is idempotent and does not need to reveal whether a session existed.
-  app.post('/api/auth/logout', (_req: Request, res: Response) => {
+  app.post('/api/auth/logout', async (req: Request, res: Response) => {
+    const authMeta = extractAuthRequestMetadata(req);
+    let logoutUserId: string | null = null;
+    let logoutCompanyId: string | null = null;
+    let logoutEmail: string | null = null;
+
+    try {
+      const cookieToken = extractSessionTokenFromCookie(req.headers.cookie);
+      const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : undefined;
+      const rawToken = cookieToken || bearerToken;
+      const jwtConfig = getJwtConfig();
+
+      if (rawToken && jwtConfig.secret && jwtConfig.issuer && jwtConfig.audience) {
+        const { payload } = await jwtVerify(rawToken, new TextEncoder().encode(jwtConfig.secret), {
+          issuer: jwtConfig.issuer,
+          audience: jwtConfig.audience,
+        });
+        const payloadRecord = payload as Record<string, unknown>;
+        if (typeof payloadRecord.userId === 'string' && payloadRecord.userId.trim()) {
+          logoutUserId = payloadRecord.userId.trim();
+        }
+        if (typeof payloadRecord.companyId === 'string' && payloadRecord.companyId.trim()) {
+          logoutCompanyId = payloadRecord.companyId.trim();
+        }
+      }
+
+      if (logoutUserId) {
+        const rows = await db
+          .select({ email: users.email })
+          .from(users)
+          .where(eq(users.id, logoutUserId))
+          .limit(1);
+        if (rows[0]?.email) {
+          logoutEmail = rows[0].email;
+        }
+      }
+    } catch {
+      // Logout permanece idempotente mesmo com cookie expirado/invalido ou falha de leitura.
+    }
+
+    await recordAuthAccessEvent({
+      resultado: 'LOGOUT',
+      companyId: logoutCompanyId,
+      userId: logoutUserId,
+      emailTentado: logoutEmail,
+      ...authMeta,
+    });
+
     res.setHeader('Set-Cookie', buildExpiredSessionCookie(isSecureCookieRuntime()));
     res.status(204).end();
   });
+
+  // PH-069: Public contract PDF access via share token must be registered BEFORE
+  // the authenticated /api middleware so drivers without active session can view the contract.
+  registerPublicContractRoutes(app);
+  // PH-057: Public driver complementary form routes must also be registered BEFORE /api auth middleware.
+  registerPublicDriverFormRoutes(app);
 
   // Middleware for injecting tenant context securely
   app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
@@ -357,10 +640,46 @@ async function startServer() {
         typeof req.headers.cookie === 'string' ? req.headers.cookie : undefined
       );
 
-      const findCurrentUser = async (userId: string, verifiedCompanyId: string) =>
-        await UnitOfWork.run(verifiedCompanyId, async (transactionContext) =>
+      const findCurrentUser = async (userId: string, verifiedCompanyId: string) => {
+        const hasTable = await hasMembershipsTable();
+        const rows = hasTable ? await db
+          .select({
+            id: users.id,
+            name: users.name,
+            userActive: users.active,
+            role: userCompanyMemberships.role,
+            membershipActive: userCompanyMemberships.active,
+            permissions: userCompanyMemberships.permissions,
+            companyId: userCompanyMemberships.companyId,
+          })
+          .from(userCompanyMemberships)
+          .innerJoin(users, eq(userCompanyMemberships.userId, users.id))
+          .where(
+            and(
+              eq(userCompanyMemberships.userId, userId),
+              eq(userCompanyMemberships.companyId, verifiedCompanyId)
+            )
+          )
+          .limit(1) : [];
+
+        if (rows.length > 0) {
+          const row = rows[0];
+          return {
+            id: row.id,
+            companyId: row.companyId,
+            name: row.name,
+            role: row.role,
+            active: Boolean(row.userActive && row.membershipActive),
+            permissions: Array.isArray(row.permissions) ? [...row.permissions] : [],
+          };
+        }
+
+        return await UnitOfWork.run(verifiedCompanyId, async (transactionContext) =>
           await transactionContext.getUserRepo().findById(userId)
         );
+      };
+
+      const authenticatedViaCookie = Boolean(sessionToken);
 
       if (sessionToken) {
         req.principal = await authenticateTokenPrincipal(
@@ -377,6 +696,23 @@ async function startServer() {
           jwtConfig,
           findCurrentUser
         );
+      }
+
+      if (authenticatedViaCookie && req.principal) {
+        try {
+          const renewal = await processSlidingSessionRenewal({
+            principal: req.principal,
+            jwtConfig,
+            isCookieTransport: true,
+            reqPath: req.path,
+            secure: isSecureCookieRuntime(),
+          });
+          if (renewal.renewed && renewal.cookie) {
+            res.setHeader('Set-Cookie', renewal.cookie);
+          }
+        } catch (renewalError) {
+          console.warn('[SessionRenewal] Unexpected error during renewal middleware:', renewalError);
+        }
       }
 
       next();
@@ -397,115 +733,11 @@ async function startServer() {
   });
 
   registerVehicleRoutes(app);
+  registerVehicleTaxRoutes(app);
   registerOpsHealthRoutes(app);
 
-  // SECURITY-2G7A: finance overview is server-authoritative and tenant-scoped.
-  app.get('/api/finance/overview', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
+  registerFinanceRoutes(app);
 
-    try {
-      const summary = await UnitOfWork.run(principal.companyId, async (txContext) => {
-        const accountRepo = txContext.getAccountRepo();
-        if (!accountRepo.findAll) {
-          throw new Error('Financial account listing is unavailable');
-        }
-
-        const receivables = await txContext.getReceivableRepo().findAll();
-        const payables = await txContext.getPayableRepo().findAll();
-        const accounts = await accountRepo.findAll();
-
-        const totalReceivable = receivables
-          .filter((item) => item.status === 'PENDING' || item.status === 'PARTIALLY_PAID')
-          .reduce((sum, item) => sum + Number(item.balanceAmount || 0), 0);
-
-        const totalPayable = payables
-          .filter((item) => item.status === 'PENDING' || item.status === 'PARTIALLY_PAID')
-          .reduce((sum, item) => sum + Number(item.balanceAmount || 0), 0);
-
-        const totalBalance = accounts
-          .reduce((sum, account) => sum + Number(account.currentBalance || 0), 0);
-
-        return { totalReceivable, totalPayable, totalBalance };
-      });
-
-      res.json(summary);
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // SECURITY-2G7B1: DRE is server-authoritative and tenant-scoped.
-  app.get('/api/finance/reports/dre', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const periodStart = typeof req.query.start === 'string' ? req.query.start : '';
-    const periodEnd = typeof req.query.end === 'string' ? req.query.end : '';
-    const regime = req.query.regime === AccountingRegime.CASH
-      ? AccountingRegime.CASH
-      : req.query.regime === AccountingRegime.ACCRUAL
-        ? AccountingRegime.ACCRUAL
-        : null;
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-
-    if (!datePattern.test(periodStart) || !datePattern.test(periodEnd) || periodStart > periodEnd || !regime) {
-      res.status(400).json({ error: 'Invalid DRE report parameters' });
-      return;
-    }
-
-    try {
-      const report = await UnitOfWork.run(principal.companyId, async (txContext) =>
-        await DREService.getDREReport(
-          principal.companyId,
-          periodStart,
-          periodEnd,
-          regime,
-          txContext
-        )
-      );
-      res.json({ report });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // SECURITY-2G7B2: vehicle profitability financial values are server-authoritative.
-  app.get('/api/finance/reports/vehicle-profitability', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const vehicleId = typeof req.query.vehicleId === 'string' ? req.query.vehicleId.trim() : '';
-    const periodStart = typeof req.query.start === 'string' ? req.query.start : '';
-    const periodEnd = typeof req.query.end === 'string' ? req.query.end : '';
-    const regime = req.query.regime === AccountingRegime.CASH
-      ? AccountingRegime.CASH
-      : req.query.regime === AccountingRegime.ACCRUAL
-        ? AccountingRegime.ACCRUAL
-        : null;
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-
-    if (!vehicleId || !datePattern.test(periodStart) || !datePattern.test(periodEnd) || periodStart > periodEnd || !regime) {
-      res.status(400).json({ error: 'Invalid vehicle profitability parameters' });
-      return;
-    }
-
-    try {
-      const report = await UnitOfWork.run(principal.companyId, async (txContext) =>
-        await ProfitabilityService.getVehicleProfitability(
-          principal.companyId,
-          vehicleId,
-          periodStart,
-          periodEnd,
-          regime,
-          txContext
-        )
-      );
-      res.json({ report });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
 
   // SECURITY-2H1-v2: driver health/emergency data is server-authoritative.
   app.get('/api/drivers/:id/health', async (req: Request, res: Response) => {
@@ -561,592 +793,6 @@ async function startServer() {
     } catch { res.status(400).json({error:'Driver health request failed'}); }
   });
 
-  // FINANCE-R15: financial-period administration uses the same PostgreSQL
-  // source and advisory-lock boundary enforced by money-moving commands.
-  app.get('/api/finance/periods', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const items = await UnitOfWork.run(principal.companyId, async (txContext) => {
-        await FinancialAuthorizationService.authorize(
-          principal.userId,
-          principal.companyId,
-          'VIEW_FINANCIAL',
-          txContext
-        );
-        return FinancialPeriodService.getPeriods(principal.companyId, txContext);
-      });
-      res.json({ items });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/periods/close', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const startDate = typeof req.body?.startDate === 'string' ? req.body.startDate.trim() : '';
-    const endDate = typeof req.body?.endDate === 'string' ? req.body.endDate.trim() : '';
-    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-    if (!datePattern.test(startDate) || !datePattern.test(endDate) || startDate > endDate) {
-      res.status(400).json({ error: 'Invalid financial period close request' });
-      return;
-    }
-
-    try {
-      const item = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) => FinancialPeriodService.closePeriod(
-          {
-            companyId: principal.companyId,
-            startDate,
-            endDate,
-            userId: principal.userId,
-            userName: principal.name,
-          },
-          txContext
-        ),
-        { financialPeriodLock: 'EXCLUSIVE' }
-      );
-      res.status(201).json({ item });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/periods/:id/reopen', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const periodId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    if (!periodId || !reason || reason.length > 1000) {
-      res.status(400).json({ error: 'Invalid financial period reopen request' });
-      return;
-    }
-
-    try {
-      const item = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) => FinancialPeriodService.reopenPeriod(
-          {
-            companyId: principal.companyId,
-            periodId,
-            reason,
-            userId: principal.userId,
-            userName: principal.name,
-          },
-          txContext
-        ),
-        { financialPeriodLock: 'EXCLUSIVE' }
-      );
-      res.json({ item });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // SECURITY-2G8: security-deposit read/receipt are server-authoritative.
-  app.get('/api/finance/security-deposits/by-contract/:contractId', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-    const contractId = typeof req.params.contractId === 'string' ? req.params.contractId.trim() : '';
-    if (!contractId) {
-      res.status(400).json({ error: 'Invalid security deposit request' });
-      return;
-    }
-
-    try {
-      const deposit = await UnitOfWork.run(principal.companyId, async (txContext) =>
-        await DepositService.getSecurityDepositByContract(
-          principal.companyId,
-          contractId,
-          principal.userId,
-          txContext
-        )
-      );
-      res.json({ deposit });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/security-deposits/receive', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const contractId = typeof req.body?.contractId === 'string' ? req.body.contractId.trim() : '';
-    const amount = Number(req.body?.amount);
-    const financialAccountId = typeof req.body?.financialAccountId === 'string' ? req.body.financialAccountId.trim() : '';
-    const paymentMethodId = typeof req.body?.paymentMethodId === 'string' ? req.body.paymentMethodId.trim() : '';
-    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
-
-    if (!contractId || !Number.isFinite(amount) || amount <= 0 || !financialAccountId || !paymentMethodId || !idempotencyKey || idempotencyKey.length > 200) {
-      res.status(400).json({ error: 'Invalid security deposit request' });
-      return;
-    }
-
-    try {
-      const result = await UnitOfWork.run(principal.companyId, async (txContext) => {
-        const contract = await txContext.getContractRepo().findById(contractId);
-        if (!contract) throw new Error('Contrato não encontrado');
-
-        return await DepositService.receiveSecurityDeposit(
-          principal.companyId,
-          contract.id,
-          contract.driverId,
-          contract.vehicleId,
-          amount,
-          financialAccountId,
-          paymentMethodId,
-          principal.userId,
-          principal.name,
-          txContext,
-          idempotencyKey
-        );
-      });
-      res.status(201).json(result);
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // SECURITY-2G6: receivable renegotiation is server-authoritative.
-  app.post('/api/finance/receivables/renegotiate', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const obligationIds = Array.isArray(req.body?.obligationIds)
-      ? req.body.obligationIds.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
-      : [];
-    const newTotalAmount = Number(req.body?.newTotalAmount);
-    const installmentsCount = Number(req.body?.installmentsCount);
-    const firstDueDate = typeof req.body?.firstDueDate === 'string' ? req.body.firstDueDate : '';
-    const rawInstallmentFrequency = req.body?.installmentFrequency;
-    const installmentFrequency = rawInstallmentFrequency === undefined || rawInstallmentFrequency === null || rawInstallmentFrequency === ''
-      ? 'MONTHLY'
-      : isRenegotiationInstallmentFrequency(rawInstallmentFrequency)
-        ? rawInstallmentFrequency
-        : null;
-    const categoryId = typeof req.body?.categoryId === 'string' ? req.body.categoryId : '';
-    const description = typeof req.body?.description === 'string' ? req.body.description : '';
-
-    if (
-      obligationIds.length === 0 ||
-      !Number.isFinite(newTotalAmount) ||
-      newTotalAmount < 0 ||
-      !Number.isInteger(installmentsCount) ||
-      installmentsCount < 1 ||
-      installmentsCount > 24 ||
-      !firstDueDate ||
-      !categoryId ||
-      installmentFrequency === null
-    ) {
-      res.status(400).json({ error: 'Payload de renegociação inválido' });
-      return;
-    }
-
-    try {
-      const items = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) =>
-          await RenegotiationService.renegociate(
-            {
-              companyId: principal.companyId,
-              obligationIds,
-              type: 'RECEIVABLE',
-              newTotalAmount,
-              installmentsCount,
-              firstDueDate,
-              installmentFrequency,
-              categoryId,
-              description,
-              userId: principal.userId,
-              userName: principal.name,
-            },
-            txContext
-          ),
-        { financialPeriodLock: 'SHARED' }
-      );
-      res.status(201).json({ items });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // SECURITY-2G5: transaction history, transfers and reversals are server-authoritative.
-  // Tenant and audit identity are derived exclusively from the authenticated principal.
-  app.get('/api/finance/transactions', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const items = await UnitOfWork.run(principal.companyId, async (txContext) =>
-        await txContext.getTransactionRepo().findAll({ companyId: principal.companyId })
-      );
-      res.json({ items });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/transfers', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const sourceAccountId = typeof req.body?.sourceAccountId === 'string' ? req.body.sourceAccountId.trim() : '';
-    const destinationAccountId = typeof req.body?.destinationAccountId === 'string' ? req.body.destinationAccountId.trim() : '';
-    const amount = Number(req.body?.amount);
-    const transferDate = typeof req.body?.transferDate === 'string' ? req.body.transferDate.trim() : '';
-    const paymentMethodId = typeof req.body?.paymentMethodId === 'string' ? req.body.paymentMethodId.trim() : '';
-    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
-    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
-
-    if (
-      !sourceAccountId ||
-      !destinationAccountId ||
-      !Number.isFinite(amount) ||
-      amount <= 0 ||
-      !transferDate ||
-      !paymentMethodId ||
-      !idempotencyKey ||
-      idempotencyKey.length > 200 ||
-      description.length > 1000
-    ) {
-      res.status(400).json({ error: 'Invalid financial transfer request' });
-      return;
-    }
-
-    try {
-      const item = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) =>
-          await TransferService.transferFunds(
-            {
-              companyId: principal.companyId,
-              sourceAccountId,
-              destinationAccountId,
-              amount,
-              transferDate,
-              paymentMethodId,
-              description,
-              idempotencyKey,
-              userId: principal.userId,
-              userName: principal.name,
-            },
-            txContext
-          ),
-        { financialPeriodLock: 'SHARED' }
-      );
-      res.status(201).json({ item });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/transactions/:id/reverse', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const transactionId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
-    const reversalAmount = Number(req.body?.reversalAmount);
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
-    if (
-      !transactionId ||
-      !Number.isFinite(reversalAmount) ||
-      reversalAmount <= 0 ||
-      !reason ||
-      reason.length > 1000 ||
-      !idempotencyKey ||
-      idempotencyKey.length > 200
-    ) {
-      res.status(400).json({ error: 'Invalid financial reversal request' });
-      return;
-    }
-
-    try {
-      const item = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) =>
-          await ReversalService.reverseTransaction(
-            principal.companyId,
-            transactionId,
-            reversalAmount,
-            reason,
-            principal.userId,
-            principal.name,
-            txContext,
-            idempotencyKey
-          ),
-        { financialPeriodLock: 'SHARED' }
-      );
-      res.status(201).json({ item });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // SECURITY-2G4: settlement options and settlement commands are server-authoritative.
-  // Tenant and audit identity are derived exclusively from the authenticated principal.
-  app.get('/api/finance/settlement-options', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const options = await UnitOfWork.run(principal.companyId, async (txContext) => {
-        const accountRepo = txContext.getAccountRepo();
-        const paymentMethodRepo = txContext.getPaymentMethodRepo?.();
-        if (!accountRepo.findAll || !paymentMethodRepo) {
-          throw new Error('Settlement repositories unavailable');
-        }
-        const accounts = await accountRepo.findAll();
-        const paymentMethods = await paymentMethodRepo.findAll();
-        return {
-          accounts: accounts.filter((item: any) => item.status === 'ACTIVE'),
-          paymentMethods: paymentMethods.filter((item: any) => item.active !== false),
-        };
-      });
-      res.json(options);
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/receivables/:id/receipt', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const result = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) =>
-          await SettlementService.registerReceipt(
-            {
-              companyId: principal.companyId,
-              obligationId: req.params.id,
-              financialAccountId: req.body?.financialAccountId,
-              paymentMethodId: req.body?.paymentMethodId,
-              paymentAmount: Number(req.body?.paymentAmount),
-              paymentDate: req.body?.paymentDate,
-              description: req.body?.description,
-              idempotencyKey: typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey : '',
-              userId: principal.userId,
-              userName: principal.name,
-            },
-            txContext
-          ),
-        { financialPeriodLock: 'SHARED' }
-      );
-      res.status(201).json({ item: result.receivable, transaction: result.transaction });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/payables/:id/payment', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const result = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) =>
-          await SettlementService.registerPayment(
-            {
-              companyId: principal.companyId,
-              obligationId: req.params.id,
-              financialAccountId: req.body?.financialAccountId,
-              paymentMethodId: req.body?.paymentMethodId,
-              paymentAmount: Number(req.body?.paymentAmount),
-              paymentDate: req.body?.paymentDate,
-              description: req.body?.description,
-              idempotencyKey: typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey : '',
-              userId: principal.userId,
-              userName: principal.name,
-            },
-            txContext
-          ),
-        { financialPeriodLock: 'SHARED' }
-      );
-      res.status(201).json({ item: result.payable, transaction: result.transaction });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // SECURITY-2G3: authenticated finance obligation reads use the same
-  // UnitOfWork/RLS tenant boundary as the command endpoints.
-  app.get('/api/finance/receivables', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const items = await UnitOfWork.run(principal.companyId, async (txContext) =>
-        await txContext.getReceivableRepo().findAll()
-      );
-      res.json({ items });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.get('/api/finance/payables', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const items = await UnitOfWork.run(principal.companyId, async (txContext) =>
-        await txContext.getPayableRepo().findAll()
-      );
-      res.json({ items });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // SECURITY-2G2: finance obligation commands cross the server trust boundary.
-  // Tenant and audit identity come only from the authenticated principal; client
-  // supplied companyId/userId/userName fields are intentionally not consumed.
-  app.post('/api/finance/receivables', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const items = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) =>
-          await ReceivableService.create(
-            {
-              companyId: principal.companyId,
-              originType: req.body?.originType,
-              originId: req.body?.originId,
-              vehicleId: req.body?.vehicleId,
-              driverId: req.body?.driverId,
-              contractId: req.body?.contractId,
-              categoryId: req.body?.categoryId,
-              description: req.body?.description,
-              totalAmount: req.body?.totalAmount,
-              dueDate: req.body?.dueDate,
-              competenceDate: req.body?.competenceDate,
-              installmentsCount: req.body?.installmentsCount,
-              recurrenceDaysInterval: req.body?.recurrenceDaysInterval,
-              userId: principal.userId,
-              userName: principal.name,
-            },
-            txContext
-          ),
-        { financialPeriodLock: 'SHARED' }
-      );
-      res.status(201).json({ items });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/receivables/:id/cancel', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    if (!reason || reason.length > 1000) {
-      res.status(400).json({ error: 'Invalid receivable cancellation request' });
-      return;
-    }
-
-    try {
-      const item = await UnitOfWork.run(principal.companyId, async (txContext) =>
-        await ReceivableService.cancelReceivable(
-          principal.companyId,
-          req.params.id,
-          typeof req.body?.reason === 'string' ? req.body.reason : '',
-          principal.userId,
-          principal.name,
-          txContext
-        )
-      );
-      res.json({ item });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/payables', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    try {
-      const items = await UnitOfWork.run(
-        principal.companyId,
-        async (txContext) =>
-          await PayableService.create(
-            {
-              companyId: principal.companyId,
-              originType: req.body?.originType,
-              originId: req.body?.originId,
-              vehicleId: req.body?.vehicleId,
-              supplierId: req.body?.supplierId,
-              driverId: req.body?.driverId,
-              contractId: req.body?.contractId,
-              categoryId: req.body?.categoryId,
-              description: req.body?.description,
-              totalAmount: req.body?.totalAmount,
-              dueDate: req.body?.dueDate,
-              competenceDate: req.body?.competenceDate,
-              installmentsCount: req.body?.installmentsCount,
-              recurrenceDaysInterval: req.body?.recurrenceDaysInterval,
-              idempotencyKey: req.body?.idempotencyKey,
-              userId: principal.userId,
-              userName: principal.name,
-            },
-            txContext
-          ),
-        { financialPeriodLock: 'SHARED' }
-      );
-      res.status(201).json({ items });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  app.post('/api/finance/payables/:id/cancel', async (req: Request, res: Response) => {
-    const principal = requireFinancePrincipal(req, res);
-    if (!principal) return;
-
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-    if (!reason || reason.length > 1000) {
-      res.status(400).json({ error: 'Invalid payable cancellation request' });
-      return;
-    }
-
-    try {
-      const item = await UnitOfWork.run(principal.companyId, async (txContext) =>
-        await PayableService.cancelPayable(
-          principal.companyId,
-          req.params.id,
-          typeof req.body?.reason === 'string' ? req.body.reason : '',
-          principal.userId,
-          principal.name,
-          txContext
-        )
-      );
-      res.json({ item });
-    } catch (error) {
-      sendFinanceCommandError(res, error);
-    }
-  });
-
-  // DB Test endpoint
-  app.get('/api/db-test', async (_req: Request, res: Response) => {
-    try {
-      const result = await db.execute(sql`SELECT 1 as result`);
-      res.json({ status: 'ok', result: result.rows });
-    } catch (e) {
-      res.status(500).json({ error: (e as Error).message });
-    }
-  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

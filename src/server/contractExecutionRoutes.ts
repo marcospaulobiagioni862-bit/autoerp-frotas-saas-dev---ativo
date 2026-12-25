@@ -1,20 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { Express, Request, Response } from 'express';
+import type { Express, NextFunction, Request, Response } from 'express';
 import { eq } from 'drizzle-orm';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { MOVEFLEX_LOGO_JPEG_BASE64 } from '../domain/contracts/moveflexBrand';
 import { db } from '../db/index';
-import { companies } from '../db/schema';
+import { companies, tenantOperationalConfigs } from '../db/schema';
 import { UnitOfWork } from '../db/uow';
-import { AuditAction, ContractStatus } from '../types/enums';
+import { AuditAction, ContractStatus, ObligationStatus, OriginType } from '../types/enums';
 import type { Contract, ContractArtifact, ContractSignatureMethod, ContractTemplate, Driver, Vehicle } from '../types/entities';
-import { renderContractTemplate, ContractTemplatePolicyError } from '../domain/contracts/contractTemplatePolicy';
+import { classifyContractTemplateSource, renderContractTemplate, ContractTemplatePolicyError } from '../domain/contracts/contractTemplatePolicy';
 import { extractContractDocxPlainText, renderContractDocxPackage } from '../domain/contracts/contractDocxPackageRenderer';
 import {
   getMoveFlexVisualFixedMissingFields,
   renderMoveFlexVisualFixedPdf,
 } from '../domain/contracts/moveflexVisualFixedPdfRenderer';
-import { getMoveFlexApprovedContractMaster } from '../domain/contracts/moveflexApprovedContractMaster';
+import {
+  getMoveFlexApprovedContractMaster,
+  MOVEFLEX_APPROVED_CONTRACT_MASTERS,
+} from '../domain/contracts/moveflexApprovedContractMaster';
 import { ContractDocxTemplateError } from '../domain/contracts/contractDocxTemplateRenderer';
 import type { AuthenticatedPrincipal } from './auth';
 import {
@@ -34,11 +37,18 @@ import {
   type ContractVehicleTrackerSnapshot,
 } from './contractVehicleTrackerSnapshot';
 import { contractVehicleTrackerTemplateValues } from './contractVehicleTrackerTemplateValues';
+import { ensureInitialContractReceivable } from './contractFinanceAuthority';
+import { ContractSignatureRequiredError, contractTimestampUtc } from '../domain/contracts/contractEffectivePeriod';
+import { contractConflictResponse } from './contractConflictResponse';
 
-type ExecutionAction = 'VIEW_CONTRACT_ARTIFACT' | 'GENERATE_CONTRACT_PDF' | 'GENERATE_CONTRACT_DOCX' | 'REGISTER_CONTRACT_REVIEWED_FINAL_PDF' | 'REGISTER_CONTRACT_SIGNATURE_EVIDENCE';
+type ExecutionAction = 'VIEW_CONTRACT_ARTIFACT' | 'GENERATE_CONTRACT_PDF' | 'GENERATE_CONTRACT_DOCX' | 'REGISTER_CONTRACT_REVIEWED_FINAL_PDF' | 'REGISTER_CONTRACT_SIGNATURE_EVIDENCE' | 'RECONCILE_CONTRACT_FINANCE';
 const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
+const isSupportedDurableProvider = (p?: string): boolean => p === 'SERVER_FS' || p === 'R2';
 const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
 const SIGNATURE_METHODS = new Set<ContractSignatureMethod>(['SIGNED_PDF_UPLOAD', 'GOV_BR', 'NOTARY']);
+const STANDARD_TEMPLATE_KEYS = new Set<string>(
+  MOVEFLEX_APPROVED_CONTRACT_MASTERS.map((item) => item.templateKey)
+);
 
 class ExecutionValidationError extends Error {}
 class ExecutionRequiredDataError extends Error {
@@ -53,6 +63,133 @@ function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
   return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
 }
 
+function structuredExecutionResponse(res: Response): void {
+  const originalJson = res.json.bind(res);
+  res.json = ((payload: unknown) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return originalJson(payload);
+    }
+
+    const body = payload as Record<string, unknown>;
+    const message = typeof body.error === 'string' ? body.error : '';
+
+    if (res.statusCode === 422 && Array.isArray(body.missingFields)) {
+      return originalJson({ ...body, code: 'MISSING_REQUIRED_DATA' });
+    }
+    if (res.statusCode === 400 && message === 'Invalid contract execution request') {
+      return originalJson({
+        error: 'Os dados ou o artefato do contrato não são elegíveis para esta operação.',
+        code: 'CONTRACT_INELIGIBLE',
+      });
+    }
+    if (res.statusCode === 404 && message === 'Not found') {
+      return originalJson({
+        error: 'Contrato, modelo vinculado ou recurso necessário não foi encontrado.',
+        code: 'TEMPLATE_NOT_FOUND',
+      });
+    }
+    if (res.statusCode === 409 && message === 'Contract execution conflict') {
+      return originalJson({
+        error: 'O contrato ou o modelo vinculado não está elegível para geração neste estado.',
+        code: 'CONTRACT_INELIGIBLE',
+      });
+    }
+    if (res.statusCode === 503 && message === 'Attachment storage unavailable') {
+      return originalJson({
+        error: 'O armazenamento de documentos está temporariamente indisponível.',
+        code: 'DOCUMENT_STORAGE_UNAVAILABLE',
+      });
+    }
+    return originalJson(payload);
+  }) as Response['json'];
+}
+
+async function enforcePersistedTemplateAuthority(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (req.method !== 'POST') {
+    next();
+    return;
+  }
+
+  structuredExecutionResponse(res);
+
+  const action: ExecutionAction = req.baseUrl.endsWith('/generate-docx')
+    ? 'GENERATE_CONTRACT_DOCX'
+    : 'GENERATE_CONTRACT_PDF';
+  const principal = requirePrincipal(req, res, action);
+  if (!principal) return;
+
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+    ? req.body as Record<string, unknown>
+    : {};
+  const unexpectedFields = Object.keys(body).filter((key) => key !== 'templateId');
+  if (unexpectedFields.length) {
+    res.status(400).json({
+      error: 'A geração do contrato não aceita campos além do templateId legado.',
+      code: 'INVALID_EXECUTION_REQUEST',
+    });
+    return;
+  }
+
+  try {
+    const authority = await UnitOfWork.run(principal.companyId, async (tx) => {
+      const contract = await tx.getContractRepo().findByIdForCompany(principal.companyId, req.params.id);
+      if (!contract || contract.isArchived) return { kind: 'CONTRACT_NOT_FOUND' as const };
+      if (!contract.templateId) return { kind: 'TEMPLATE_NOT_LINKED' as const };
+
+      const template = await tx.getContractTemplateRepo().findByIdForCompany(
+        principal.companyId,
+        contract.templateId,
+      );
+      if (!template || template.isArchived) return { kind: 'TEMPLATE_NOT_FOUND' as const };
+      const templateKeyIsApprovedStandard = STANDARD_TEMPLATE_KEYS.has(template.templateKey);
+      if (!template.isCurrent || !template.isActive) {
+        return { kind: 'TEMPLATE_INELIGIBLE' as const };
+      }
+      return { kind: 'OK' as const, templateId: template.id, templateKeyIsApprovedStandard };
+    });
+
+    if (authority.kind === 'CONTRACT_NOT_FOUND') {
+      res.status(404).json({ error: 'Contrato não encontrado.', code: 'CONTRACT_NOT_FOUND' });
+      return;
+    }
+    if (authority.kind === 'TEMPLATE_NOT_LINKED') {
+      res.status(409).json({
+        error: 'O contrato não possui um dos modelos padrão vinculado.',
+        code: 'TEMPLATE_NOT_FOUND',
+      });
+      return;
+    }
+    if (authority.kind === 'TEMPLATE_NOT_FOUND') {
+      res.status(404).json({
+        error: 'O modelo vinculado ao contrato não foi encontrado.',
+        code: 'TEMPLATE_NOT_FOUND',
+      });
+      return;
+    }
+    if (authority.kind === 'TEMPLATE_INELIGIBLE') {
+      res.status(409).json({
+        error: 'O modelo vinculado ao contrato não está ativo ou atual.',
+        code: 'CONTRACT_INELIGIBLE',
+      });
+      return;
+    }
+
+    // Browser-supplied templateId is intentionally ignored. The persisted
+    // contract.templateId is the single source of authority for generation.
+    req.body = { templateId: authority.templateId };
+    next();
+  } catch (error) {
+    console.error('AUTOERP_CONTRACT_TEMPLATE_AUTHORITY_FAILURE', {
+      name: error instanceof Error ? error.name : 'UnknownError',
+      message: error instanceof Error ? error.message : 'Unknown contract template authority failure',
+    });
+    res.status(500).json({
+      error: 'Não foi possível validar o modelo vinculado ao contrato.',
+      code: 'CONTRACT_AUTHORITY_FAILURE',
+    });
+  }
+}
+
 function requirePrincipal(req: Request, res: Response, action: ExecutionAction): AuthenticatedPrincipal | null {
   const principal = principalFrom(req);
   if (!principal) {
@@ -64,14 +201,13 @@ function requirePrincipal(req: Request, res: Response, action: ExecutionAction):
     res.status(403).json({ error: 'Forbidden' });
     return null;
   }
+  if (role === 'ADMIN') return principal;
   const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
   if (permissions.includes('*') || permissions.includes(action)) return principal;
-  if (action === 'VIEW_CONTRACT_ARTIFACT') return principal;
-  if (!WRITE_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  if (action === 'VIEW_CONTRACT_ARTIFACT' && permissions.includes('VIEW_CONTRACT')) return principal;
+  if (action !== 'VIEW_CONTRACT_ARTIFACT' && (permissions.includes('EDIT_CONTRACT') || permissions.includes('SIGN_CONTRACT'))) return principal;
+  res.status(403).json({ error: 'Forbidden' });
+  return null;
 }
 
 function text(value: unknown, field: string, min = 1, max = 180): string {
@@ -327,11 +463,35 @@ function wrapLine(font: any, textValue: string, size: number, maxWidth: number):
   return lines;
 }
 
-async function createPdf(title: string, rendered: string): Promise<Buffer> {
+interface PdfBranding {
+  companyName?: string;
+  logoBase64?: string | null;
+}
+
+async function createPdf(title: string, rendered: string, branding?: PdfBranding): Promise<Buffer> {
   const document = await PDFDocument.create();
   const font = await document.embedFont(StandardFonts.Helvetica);
   const bold = await document.embedFont(StandardFonts.HelveticaBold);
-  const logo = await document.embedJpg(Buffer.from(MOVEFLEX_LOGO_JPEG_BASE64, 'base64'));
+  let logoBytes: Uint8Array | null = null;
+  if (branding?.logoBase64) {
+    try {
+      const raw = branding.logoBase64.includes(',') ? branding.logoBase64.split(',')[1] : branding.logoBase64;
+      logoBytes = Uint8Array.from(Buffer.from(raw, 'base64'));
+    } catch {
+      logoBytes = null;
+    }
+  }
+  if (!logoBytes) {
+    logoBytes = Uint8Array.from(Buffer.from(MOVEFLEX_LOGO_JPEG_BASE64, 'base64'));
+  }
+  const logo = await document.embedJpg(logoBytes).catch(async () => {
+    return await document.embedPng(logoBytes!).catch(async () => {
+      return await document.embedJpg(Uint8Array.from(Buffer.from(MOVEFLEX_LOGO_JPEG_BASE64, 'base64')));
+    });
+  });
+
+  const companyName = branding?.companyName || 'MoveFlex';
+  const watermarkName = companyName.toUpperCase().slice(0, 16);
   const pageWidth = 595.28;
   const pageHeight = 841.89;
   const margin = 48;
@@ -344,9 +504,9 @@ async function createPdf(title: string, rendered: string): Promise<Buffer> {
   const preparePage = () => {
     page.drawImage(logo, { x: margin, y: pageHeight - 113, width: 176, height: 99 });
     page.drawText('CONTRATO DE LOCAÇÃO DE VEÍCULO', { x: pageWidth - 312, y: pageHeight - 49, size: 12, font: bold, color: rgb(0.30, 0.10, 0.55) });
-    page.drawText('Documento oficial MoveFlex', { x: pageWidth - 312, y: pageHeight - 66, size: 8, font, color: rgb(0.38, 0.41, 0.48) });
+    page.drawText(`Documento oficial ${companyName}`, { x: pageWidth - 312, y: pageHeight - 66, size: 8, font, color: rgb(0.38, 0.41, 0.48) });
     page.drawLine({ start: { x: margin, y: pageHeight - 122 }, end: { x: pageWidth - margin, y: pageHeight - 122 }, thickness: 1.4, color: rgb(0.42, 0.16, 0.75) });
-    page.drawText('MOVEFLEX', { x: 185, y: pageHeight / 2, size: 58, font: bold, color: rgb(0.43, 0.16, 0.85), opacity: 0.035 });
+    page.drawText(watermarkName, { x: 185, y: pageHeight / 2, size: 58, font: bold, color: rgb(0.43, 0.16, 0.85), opacity: 0.035 });
     y = pageHeight - 145;
   };
 
@@ -370,7 +530,7 @@ async function createPdf(title: string, rendered: string): Promise<Buffer> {
   const pages = document.getPages();
   pages.forEach((item, index) => {
     item.drawLine({ start: { x: margin, y: 38 }, end: { x: pageWidth - margin, y: 38 }, thickness: 0.7, color: rgb(0.76, 0.70, 0.86) });
-    item.drawText('MoveFlex • Locação de Veículos', { x: margin, y: 22, size: 7.5, font, color: rgb(0.38, 0.41, 0.48) });
+    item.drawText(`${companyName} • Locação de Veículos`, { x: margin, y: 22, size: 7.5, font, color: rgb(0.38, 0.41, 0.48) });
     item.drawText(`Página ${index + 1} de ${pages.length}`, { x: pageWidth - 96, y: 22, size: 7.5, font, color: rgb(0.45, 0.45, 0.5) });
   });
 
@@ -378,6 +538,28 @@ async function createPdf(title: string, rendered: string): Promise<Buffer> {
   const buffer = Buffer.from(bytes);
   if (buffer.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error('Generated PDF signature invalid');
   return buffer;
+}
+
+async function getTenantBranding(companyId: string): Promise<PdfBranding> {
+  const company = await getCompany(companyId);
+  let logoBase64: string | null = null;
+  try {
+    const configs = await db.select().from(tenantOperationalConfigs).where(eq(tenantOperationalConfigs.companyId, companyId)).limit(1);
+    logoBase64 = configs[0]?.logoUrl || null;
+  } catch (error: any) {
+    // Estreitar exclusivamente para erro 42703 (coluna logo_url inexistente em ambiente não migrado).
+    // Qualquer outro erro de banco é propagado para não esconder falhas silenciosas.
+    const pgCode = error?.code || error?.cause?.code;
+    if (pgCode === '42703') {
+      logoBase64 = null;
+    } else {
+      throw error;
+    }
+  }
+  return {
+    companyName: company.tradeName || company.name || 'MoveFlex',
+    logoBase64,
+  };
 }
 
 async function getCompany(companyId: string): Promise<ContractSnapshot['company']> {
@@ -501,8 +683,13 @@ function sendError(res: Response, error: unknown): void {
     res.status(404).json({ error: 'Not found' });
     return;
   }
-  if (error instanceof ExecutionConflictError) {
-    res.status(409).json({ error: 'Contract execution conflict' });
+  if (error instanceof ExecutionConflictError || error instanceof ContractSignatureRequiredError ||
+      (error instanceof Error && error.message === 'Contract financial reconciliation conflict')) {
+    res.status(409).json(contractConflictResponse(error instanceof Error ? error.message : undefined));
+    return;
+  }
+  if (error instanceof Error && (error.message.includes('período financeiro') || error.message.includes('Período'))) {
+    res.status(409).json(contractConflictResponse('Financial period closed'));
     return;
   }
   if (error instanceof AttachmentStorageUnavailableError) {
@@ -520,6 +707,9 @@ function sendError(res: Response, error: unknown): void {
 export function registerContractExecutionRoutes(app: Express): void {
   const storage = createAttachmentStorageFromEnvironment(process.env);
 
+  app.use('/api/contracts/:id/generate-pdf', enforcePersistedTemplateAuthority);
+  app.use('/api/contracts/:id/generate-docx', enforcePersistedTemplateAuthority);
+
   app.get('/api/contracts/:id/artifacts', async (req: Request, res: Response) => {
     const principal = requirePrincipal(req, res, 'VIEW_CONTRACT_ARTIFACT');
     if (!principal) return;
@@ -530,6 +720,66 @@ export function registerContractExecutionRoutes(app: Express): void {
         return await tx.getContractArtifactRepo().findAllForContract(principal.companyId, contract.id);
       });
       res.json({ items });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post('/api/contracts/:id/reconcile-initial-receivable', async (req: Request, res: Response) => {
+    const principal = requirePrincipal(req, res, 'RECONCILE_CONTRACT_FINANCE');
+    if (!principal) return;
+    if (!['ADMIN', 'MANAGER'].includes(String(principal.role || '').toUpperCase())) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    try {
+      rejectAuthorityFields(bodyOf(req), []);
+      const result = await UnitOfWork.run(principal.companyId, async (tx) => {
+        const contract = await tx.getContractRepo().findByIdForCompanyWithLock(principal.companyId, req.params.id);
+        if (!contract || contract.isArchived) throw new ExecutionNotFoundError();
+        if (![ContractStatus.DRAFT, ContractStatus.AWAITING_SIGNATURE, ContractStatus.ACTIVE].includes(contract.status)) {
+          throw new ExecutionConflictError();
+        }
+
+        const artifacts = await tx.getContractArtifactRepo().findAllForContract(principal.companyId, contract.id);
+        const hasOfficialArtifact = artifacts.some((artifact) =>
+          !artifact.isArchived &&
+          artifact.isCurrent &&
+          ['GENERATED_PDF', 'GENERATED_DOCX', 'REVIEWED_FINAL_PDF', 'SIGNED_EVIDENCE'].includes(artifact.artifactType)
+        );
+        if (!hasOfficialArtifact) throw new ExecutionConflictError();
+
+        const existingIds = new Set((await tx.getReceivableRepo().findByContractId(contract.id)).map(item => item.id));
+        const createdReceivables = await ensureInitialContractReceivable(contract, principal, tx);
+        const receivable = createdReceivables.find((item) =>
+          item.companyId === principal.companyId &&
+          item.originType === OriginType.CONTRACT_RENT &&
+          item.status !== ObligationStatus.CANCELLED
+        );
+        if (!receivable) throw new ExecutionConflictError();
+        if (existingIds.has(receivable.id)) return { receivable, reused: true };
+
+        await tx.getAuditLogRepo().create({
+          id: randomUUID(),
+          companyId: principal.companyId,
+          entityName: 'Contract',
+          entityId: contract.id,
+          action: AuditAction.UPDATE,
+          userId: principal.userId,
+          userName: principal.name,
+          newState: JSON.stringify({
+            event: 'RECONCILE_INITIAL_RECEIVABLE',
+            contractId: contract.id,
+            receivableId: receivable.id,
+            originType: receivable.originType,
+          }),
+          timestamp: new Date().toISOString(),
+        });
+
+        return { receivable, reused: false };
+      }, { financialPeriodLock: 'SHARED' });
+
+      res.status(result.reused ? 200 : 201).json(result);
     } catch (error) {
       sendError(res, error);
     }
@@ -552,28 +802,10 @@ export function registerContractExecutionRoutes(app: Express): void {
         const template = await tx.getContractTemplateRepo().findByIdForCompany(principal.companyId, requestedTemplateId);
         if (!template || template.isArchived) throw new ExecutionNotFoundError();
         if (!template.isCurrent || !template.isActive) throw new ExecutionConflictError();
-        const approvedMaster = getMoveFlexApprovedContractMaster(template.templateKey);
-        let source: any | undefined;
-        if (approvedMaster) {
-          if (template.contentMarkdown.trim()) throw new ExecutionConflictError();
-          const attachments = await tx.getAttachmentRepo().findByEntity(principal.companyId, 'ContractTemplate', template.id);
-          const sources = attachments.filter((item) =>
-            !item.isArchived &&
-            item.documentType === 'CONTRACT_TEMPLATE_SOURCE' &&
-            item.mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' &&
-            item.contentState === 'AVAILABLE' &&
-            item.storageProvider === storage.provider &&
-            Boolean(item.storageKey)
-          );
-          if (
-            sources.length !== 1 ||
-            sources[0].checksum !== approvedMaster.sha256 ||
-            sources[0].fileSize !== approvedMaster.fileSize
-          ) throw new ExecutionConflictError();
-          source = sources[0];
-        } else if (!template.contentMarkdown.trim()) {
-          throw new ExecutionConflictError();
-        }
+        const attachments = template.contentMarkdown.trim() ? [] : await tx.getAttachmentRepo().findByEntity(principal.companyId, 'ContractTemplate', template.id);
+        const classified = classifyContractTemplateSource(template, attachments);
+        if (classified?.mode !== 'PDF' || (classified.source && !isSupportedDurableProvider(classified.source.storageProvider))) throw new ExecutionConflictError();
+        const { master: approvedMaster, source } = classified;
         const signed = await tx.getContractArtifactRepo().findCurrentForContract(principal.companyId, contract.id, 'SIGNED_EVIDENCE');
         if (signed) throw new ExecutionConflictError();
         const driver = await tx.getDriverRepo().findByIdForCompany(principal.companyId, contract.driverId);
@@ -605,10 +837,10 @@ export function registerContractExecutionRoutes(app: Express): void {
       let visualPageCount: number | undefined;
       let pdf: Buffer;
       if (prepared.approvedMaster) {
-        const missingFields = getMoveFlexVisualFixedMissingFields(prepared.template.templateKey, templateValues);
+        const missingFields = getMoveFlexVisualFixedMissingFields(prepared.approvedMaster.templateKey, templateValues);
         if (missingFields.length) throw new ExecutionRequiredDataError(missingFields);
         if (!prepared.source?.storageKey) throw new ExecutionConflictError();
-        const sourceBytes = await storage.read(principal.companyId, prepared.source.storageKey);
+        const sourceBytes = await storage.read(principal.companyId, prepared.source.storageKey, prepared.source.storageProvider as any);
         sourceChecksum = createHash('sha256').update(sourceBytes).digest('hex');
         if (
           sourceChecksum !== prepared.approvedMaster.sha256 ||
@@ -616,13 +848,14 @@ export function registerContractExecutionRoutes(app: Express): void {
           sourceChecksum !== prepared.source.checksum ||
           sourceBytes.length !== prepared.source.fileSize
         ) throw new ExecutionValidationError('Invalid VISUAL_FIXO master source');
-        const visual = await renderMoveFlexVisualFixedPdf(sourceBytes, prepared.template.templateKey, templateValues);
+        const visual = await renderMoveFlexVisualFixedPdf(sourceBytes, prepared.approvedMaster.templateKey, templateValues);
         pdf = visual.bytes;
         filledKeys = visual.filledKeys;
         visualPageCount = visual.pageCount;
       } else {
         const rendered = renderContractTemplate(prepared.template.contentMarkdown, templateValues);
-        pdf = await createPdf(`${prepared.template.title} - ${prepared.contract.contractNumber}`, rendered);
+        const branding = await getTenantBranding(principal.companyId);
+        pdf = await createPdf(`${prepared.template.title} - ${prepared.contract.contractNumber}`, rendered, branding);
       }
       const attachmentId = randomUUID();
       const stored = await storage.write(principal.companyId, attachmentId, pdf);
@@ -647,7 +880,8 @@ export function registerContractExecutionRoutes(app: Express): void {
           tx, principal.companyId, vehicle.id
         );
         if (!sameSnapshotTerms(snapshot, contract, driver, vehicle, vehicleInsurance, vehicleTracker, template)) throw new ExecutionConflictError();
-        const currentApprovedMaster = getMoveFlexApprovedContractMaster(template.templateKey);
+        const currentSources = template.contentMarkdown.trim() ? [] : await tx.getAttachmentRepo().findByEntity(principal.companyId, 'ContractTemplate', template.id);
+        const currentApprovedMaster = classifyContractTemplateSource(template, currentSources)?.master;
         if (prepared.approvedMaster) {
           if (
             !currentApprovedMaster ||
@@ -664,7 +898,7 @@ export function registerContractExecutionRoutes(app: Express): void {
             source.documentType !== 'CONTRACT_TEMPLATE_SOURCE' ||
             source.mimeType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
             source.contentState !== 'AVAILABLE' ||
-            source.storageProvider !== storage.provider ||
+            !isSupportedDurableProvider(source.storageProvider) ||
             source.storageKey !== prepared.source.storageKey ||
             source.checksum !== sourceChecksum ||
             source.checksum !== currentApprovedMaster.sha256 ||
@@ -736,6 +970,7 @@ export function registerContractExecutionRoutes(app: Express): void {
           updatedAt: now,
         });
         if (!updatedContract) throw new ExecutionConflictError();
+        const receivables: never[] = [];
 
         await tx.getAuditLogRepo().create({
           id: randomUUID(), companyId: principal.companyId, entityName: 'Contract', entityId: contract.id,
@@ -754,7 +989,7 @@ export function registerContractExecutionRoutes(app: Express): void {
           timestamp: now,
         });
 
-        return { artifact, attachment, contract: updatedContract };
+        return { artifact, attachment, contract: updatedContract, receivables };
       });
 
       storedKey = undefined;
@@ -804,14 +1039,14 @@ export function registerContractExecutionRoutes(app: Express): void {
           item.documentType === 'CONTRACT_TEMPLATE_SOURCE' &&
           item.mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' &&
           item.contentState === 'AVAILABLE' &&
-          item.storageProvider === storage.provider &&
+          isSupportedDurableProvider(item.storageProvider) &&
           Boolean(item.storageKey)
         );
-        if (sources.length !== 1) throw new ExecutionConflictError();
+        if (sources.length !== 1 || classifyContractTemplateSource(template, attachments)?.mode !== 'DOCX') throw new ExecutionConflictError();
         return { contract, template, driver, vehicle, vehicleInsurance, vehicleTracker, source: sources[0] };
       });
 
-      const sourceBytes = await storage.read(principal.companyId, prepared.source.storageKey!);
+      const sourceBytes = await storage.read(principal.companyId, prepared.source.storageKey!, prepared.source.storageProvider as any);
       const sourceChecksum = createHash('sha256').update(sourceBytes).digest('hex');
       if (
         !prepared.source.checksum || sourceChecksum !== prepared.source.checksum ||
@@ -843,13 +1078,14 @@ export function registerContractExecutionRoutes(app: Express): void {
           !attachment || attachment.isArchived || attachment.entityType !== 'Contract' ||
           attachment.entityId !== prepared.contract.id || attachment.documentType !== 'CONTRACT_GENERATED_DOCX' ||
           attachment.mimeType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-          attachment.contentState !== 'AVAILABLE' || attachment.storageProvider !== storage.provider ||
+          attachment.contentState !== 'AVAILABLE' || !isSupportedDurableProvider(attachment.storageProvider) ||
           !attachment.storageKey || !attachment.checksum
         ) throw new ExecutionConflictError();
         return { artifact, attachment, contract: prepared.contract };
       });
       if (replay) {
-        res.status(200).json(replay);
+        const receivables: never[] = [];
+        res.status(200).json({ ...replay, receivables });
         return;
       }
 
@@ -883,7 +1119,7 @@ export function registerContractExecutionRoutes(app: Express): void {
           !source || source.isArchived || source.entityType !== 'ContractTemplate' || source.entityId !== template.id ||
           source.documentType !== 'CONTRACT_TEMPLATE_SOURCE' ||
           source.mimeType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-          source.contentState !== 'AVAILABLE' || source.storageProvider !== storage.provider ||
+          source.contentState !== 'AVAILABLE' || !isSupportedDurableProvider(source.storageProvider) ||
           source.storageKey !== prepared.source.storageKey || source.checksum !== sourceChecksum
         ) throw new ExecutionConflictError();
 
@@ -901,7 +1137,7 @@ export function registerContractExecutionRoutes(app: Express): void {
             !currentAttachment || currentAttachment.isArchived || currentAttachment.entityType !== 'Contract' ||
             currentAttachment.entityId !== contract.id || currentAttachment.documentType !== 'CONTRACT_GENERATED_DOCX' ||
             currentAttachment.mimeType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-            currentAttachment.contentState !== 'AVAILABLE' || currentAttachment.storageProvider !== storage.provider ||
+            currentAttachment.contentState !== 'AVAILABLE' || !isSupportedDurableProvider(currentAttachment.storageProvider) ||
             !currentAttachment.storageKey || !currentAttachment.checksum
           ) throw new ExecutionConflictError();
           return { artifact: currentDocx, attachment: currentAttachment, contract, replayed: true as const };
@@ -959,6 +1195,7 @@ export function registerContractExecutionRoutes(app: Express): void {
           updatedAt: now,
         });
         if (!updatedContract) throw new ExecutionConflictError();
+        const receivables: never[] = [];
 
         await tx.getAuditLogRepo().create({
           id: randomUUID(), companyId: principal.companyId, entityName: 'Contract', entityId: contract.id,
@@ -973,7 +1210,7 @@ export function registerContractExecutionRoutes(app: Express): void {
           }),
           timestamp: now,
         });
-        return { artifact, attachment, contract: updatedContract, replayed: false as const };
+        return { artifact, attachment, contract: updatedContract, receivables, replayed: false as const };
       });
 
       if (result.replayed) {
@@ -1018,13 +1255,13 @@ export function registerContractExecutionRoutes(app: Express): void {
           !attachment || attachment.isArchived || attachment.entityType !== 'Contract' ||
           attachment.entityId !== contract.id || attachment.documentType !== 'CONTRACT_GENERATED_DOCX' ||
           attachment.mimeType !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-          attachment.contentState !== 'AVAILABLE' || attachment.storageProvider !== storage.provider ||
+          attachment.contentState !== 'AVAILABLE' || !isSupportedDurableProvider(attachment.storageProvider) ||
           !attachment.storageKey || !attachment.checksum
         ) throw new ExecutionConflictError();
         return { contract, generatedDocx, attachment };
       });
 
-      const docxBytes = await storage.read(principal.companyId, prepared.attachment.storageKey!);
+      const docxBytes = await storage.read(principal.companyId, prepared.attachment.storageKey!, prepared.attachment.storageProvider as any);
       const docxChecksum = createHash('sha256').update(docxBytes).digest('hex');
       if (
         docxBytes.length !== prepared.attachment.fileSize ||
@@ -1032,7 +1269,8 @@ export function registerContractExecutionRoutes(app: Express): void {
       ) throw new ExecutionValidationError('Invalid generated DOCX content');
 
       const plainText = extractContractDocxPlainText(docxBytes);
-      const pdf = await createPdf(`Contrato - ${prepared.contract.contractNumber}`, plainText);
+      const branding = await getTenantBranding(principal.companyId);
+      const pdf = await createPdf(`Contrato - ${prepared.contract.contractNumber}`, plainText, branding);
       const attachmentId = randomUUID();
       const stored = await storage.write(principal.companyId, attachmentId, pdf);
       storedKey = stored.storageKey;
@@ -1159,12 +1397,12 @@ export function registerContractExecutionRoutes(app: Express): void {
           !attachment || attachment.isArchived || attachment.entityType !== 'Contract' ||
           attachment.entityId !== contract.id || attachment.documentType !== 'CONTRACT_FINAL_PDF' ||
           attachment.mimeType !== 'application/pdf' || attachment.contentState !== 'AVAILABLE' ||
-          attachment.storageProvider !== storage.provider || !attachment.storageKey
+          !isSupportedDurableProvider(attachment.storageProvider) || !attachment.storageKey
         ) throw new ExecutionConflictError();
         return { contract, generated, attachment };
       });
 
-      const bytes = await storage.read(principal.companyId, prepared.attachment.storageKey!);
+      const bytes = await storage.read(principal.companyId, prepared.attachment.storageKey!, prepared.attachment.storageProvider as any);
       const checksum = createHash('sha256').update(bytes).digest('hex');
       if (
         !bytes.length || bytes.length > 10 * 1024 * 1024 ||
@@ -1248,7 +1486,7 @@ export function registerContractExecutionRoutes(app: Express): void {
         if (!generated) throw new ExecutionConflictError();
         const reviewed = await tx.getContractArtifactRepo().findCurrentForContract(principal.companyId, contract.id, 'REVIEWED_FINAL_PDF');
         const source = reviewed || generated;
-        if (new Date(signedAt).getTime() < new Date(source.createdAt).getTime()) throw new ExecutionConflictError();
+        if (new Date(signedAt).getTime() < contractTimestampUtc(source.createdAt)) throw new ExecutionConflictError();
         const currentSigned = await tx.getContractArtifactRepo().findCurrentForContract(principal.companyId, contract.id, 'SIGNED_EVIDENCE');
         if (currentSigned) throw new ExecutionConflictError();
         const attachment = await tx.getAttachmentRepo().findByIdForCompany(principal.companyId, attachmentId);
@@ -1256,12 +1494,12 @@ export function registerContractExecutionRoutes(app: Express): void {
           !attachment || attachment.isArchived || attachment.entityType !== 'Contract' ||
           attachment.entityId !== contract.id || attachment.documentType !== 'SIGNED_CONTRACT' ||
           attachment.mimeType !== 'application/pdf' || attachment.contentState !== 'AVAILABLE' ||
-          attachment.storageProvider !== storage.provider || !attachment.storageKey
+          !isSupportedDurableProvider(attachment.storageProvider) || !attachment.storageKey
         ) throw new ExecutionConflictError();
         return { contract, source, attachment };
       });
 
-      const bytes = await storage.read(principal.companyId, prepared.attachment.storageKey!);
+      const bytes = await storage.read(principal.companyId, prepared.attachment.storageKey!, prepared.attachment.storageProvider as any);
       const checksum = createHash('sha256').update(bytes).digest('hex');
       if (
         !bytes.length || bytes.length > 10 * 1024 * 1024 ||
@@ -1315,7 +1553,8 @@ export function registerContractExecutionRoutes(app: Express): void {
         await tx.getAuditLogRepo().create({
           id: randomUUID(), companyId: principal.companyId, entityName: 'ContractArtifact', entityId: artifact.id,
           action: AuditAction.CREATE, userId: principal.userId, userName: principal.name,
-          newState: JSON.stringify({ event: 'REGISTER_SIGNED_PDF_EVIDENCE', contractId: contract.id, sourceArtifactId: source.id, checksum, signatureMethod }),
+          newState: JSON.stringify({ event: 'REGISTER_SIGNED_PDF_EVIDENCE', contractId: contract.id, sourceArtifactId: source.id, checksum, signatureMethod,
+            plannedStartDate: contract.startDate, signedAt, effectiveStartDate: new Date(signedAt).toISOString().slice(0, 10) }),
           timestamp: now,
         });
         return { artifact, attachment, contract: updatedContract };

@@ -645,6 +645,11 @@ export class KmRecordRepository extends BaseRepository<KmRecord> implements IKmR
     return items.sort((a, b) => new Date(b.recordDate).getTime() - new Date(a.recordDate).getTime());
   }
 
+  async findAllByCompany(companyId: string): Promise<KmRecord[]> {
+    const items = await this.findAllForCompany(companyId);
+    return items.sort((a, b) => new Date(b.recordDate).getTime() - new Date(a.recordDate).getTime());
+  }
+
   async getLatestForVehicleForCompany(companyId: string, vehicleId: string): Promise<KmRecord | null> {
     const records = await this.findByVehicleIdForCompany(companyId, vehicleId);
     return records[0] || null;

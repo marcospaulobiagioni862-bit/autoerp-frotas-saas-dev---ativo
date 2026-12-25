@@ -1,4 +1,4 @@
-import { alertStageForDays, daysUntilExpiration } from '../documents/documentPolicy';
+import { daysUntilExpiration } from '../documents/documentPolicy';
 import type { MaintenanceDueStage, MaintenancePlan, MaintenanceProjectedStatus } from '../../types/entities';
 
 export interface MaintenanceProjectionRule {
@@ -36,7 +36,7 @@ function kmStage(remaining?:number,rule?:MaintenanceProjectionRule):MaintenanceD
 }
 function dayStage(remaining:number|undefined,rule?:MaintenanceProjectionRule):MaintenanceDueStage{
   if(remaining===undefined)return 'NONE';
-  if(!rule)return alertStageForDays(remaining) as MaintenanceDueStage;
+  if(!rule){if(remaining<0)return 'POST_DUE';if(remaining===0)return 'DUE_TODAY';if(remaining<=7)return 'D7';if(remaining<=15)return 'D15';return 'NONE';}
   if(remaining < -rule.toleranceDays)return 'POST_DUE';
   if(remaining<=0)return 'DUE_TODAY';
   if(rule.urgentDays>0&&remaining<=rule.urgentDays)return 'D7';
@@ -56,8 +56,9 @@ export function projectMaintenancePlan(plan:MaintenancePlan,currentKm:number,tod
   const dueReference=`${plan.nextDueKm??'-'}:${plan.nextDueDate??'-'}${ruleReference}`;
   if(plan.status==='PAUSED')return{projectedStatus:'PAUSED',projectedStage:'NONE',dueReference};
   if(plan.status==='COMPLETED')return{projectedStatus:'COMPLETED',projectedStage:'NONE',dueReference};
+  if(plan.status==='ARCHIVED')return{projectedStatus:'ARCHIVED',projectedStage:'NONE',dueReference};
   const remainingKm=plan.nextDueKm===undefined?undefined:plan.nextDueKm-currentKm;
-  const remainingDays=plan.nextDueDate?daysUntilExpiration(plan.nextDueDate,new Date(`${today}T00:00:00Z`)):undefined;
+  const remainingDays=plan.nextDueDate?daysUntilExpiration(plan.nextDueDate,new Date(`${today}T12:00:00Z`)):undefined;
   const k=kmStage(remainingKm,rule),d=plan.nextDueDate?dayStage(remainingDays,rule):'NONE';
   const projectedStage=rank(k)>rank(d)?k:d;
   const projectedStatus:MaintenanceProjectedStatus=(projectedStage==='POST_DUE'||projectedStage==='OVERDUE_KM')?'OVERDUE':(projectedStage==='DUE_TODAY'||projectedStage==='DUE_KM')?'DUE':projectedStage==='NONE'?'OK':'UPCOMING';

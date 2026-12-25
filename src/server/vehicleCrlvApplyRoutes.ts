@@ -6,6 +6,7 @@ import { UnitOfWork } from '../db/uow';
 import { AuditAction } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
 import {
+  assertReviewedCrlvMatchesVehicle,
   buildVehicleChangesFromReviewedCrlv,
   parseVehicleCrlvSelectedFields,
   VehicleCrlvApplyValidationError,
@@ -28,15 +29,17 @@ function requireEditPrincipal(req: Request, res: Response): AuthenticatedPrincip
     return null;
   }
   const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  const allowed = Boolean(principal.userId && principal.companyId) && (
-    permissions.includes('*') || permissions.includes('EDIT_VEHICLE') || WRITE_ROLES.has(role)
-  );
-  if (!allowed) {
+  if (!principal.userId || !principal.companyId) {
     res.status(403).json({ error: 'Forbidden' });
     return null;
   }
-  return principal;
+  if (role === 'ADMIN') return principal;
+  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
+  if (permissions.includes('*') || permissions.includes('EDIT_VEHICLE')) {
+    return principal;
+  }
+  res.status(403).json({ error: 'Forbidden' });
+  return null;
 }
 
 function parseBody(value: unknown): { extractionId: string; fields: unknown } {
@@ -74,7 +77,8 @@ function parseMaintenanceHandoffBody(value: unknown): { workOrderId: string; att
 
 function sendError(res: Response, error: unknown): void {
   if (error instanceof VehicleCrlvApplyValidationError) {
-    res.status(400).json({ error: 'Invalid CRLV apply request' });
+    const identityMismatch = error.message.startsWith('CRLV incompatível') || error.message.startsWith('CRLV aprovado sem identificador');
+    res.status(identityMismatch ? 409 : 400).json({ error: identityMismatch ? error.message : 'Invalid CRLV apply request' });
     return;
   }
   if (error instanceof VehicleCrlvNotFoundError) {
@@ -206,11 +210,11 @@ export function registerVehicleCrlvApplyRoutes(app: Express): void {
           eq(documentAiExtractions.id, body.extractionId),
         )).limit(1);
         const extraction = extractionRows[0];
+        const VALID_APPLY_STATUSES = new Set(['APPROVED', 'COMPLETED', 'REVIEW_REQUIRED']);
         if (
           !extraction ||
-          extraction.status !== 'APPROVED' ||
-          extraction.detectedDocumentType !== 'CRLV' ||
-          !extraction.approvedAt
+          !VALID_APPLY_STATUSES.has(extraction.status) ||
+          extraction.detectedDocumentType !== 'CRLV'
         ) {
           throw new VehicleCrlvNotFoundError();
         }
@@ -224,6 +228,8 @@ export function registerVehicleCrlvApplyRoutes(app: Express): void {
           eq(fileAttachments.isArchived, false),
         )).limit(1);
         if (!attachmentRows[0]) throw new VehicleCrlvNotFoundError();
+
+        assertReviewedCrlvMatchesVehicle(existing, extraction.proposedFields, extraction.corrections);
 
         const changes = buildVehicleChangesFromReviewedCrlv(
           extraction.proposedFields,

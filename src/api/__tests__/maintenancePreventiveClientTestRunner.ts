@@ -32,6 +32,14 @@ try{
   await mustReject(x=>x.projectedStatus='LATE','unknown projected status');
   await mustReject(x=>x.projectedStage='D3','unknown due stage');
 
+  mock({items:[{...basePlan,status:'ARCHIVED',projectedStatus:'ARCHIVED',removedAt:'2026-10-25T12:00:00.000Z',removedBy:'u1',removalReason:'Veículo descontinuou peça'}]});
+  const [archived]=await MaintenancePreventiveClient.listPlans();
+  if(archived.status!=='ARCHIVED'||archived.projectedStatus!=='ARCHIVED'||archived.removalReason!=='Veículo descontinuou peça')throw new Error('Canonical archived plan was not preserved');
+
+  mock({item:{...basePlan,status:'ARCHIVED',projectedStatus:'ARCHIVED',removedAt:'2026-10-25T12:00:00.000Z',removedBy:'u1',removalReason:'Teste remoção'}});
+  const removedPlan=await MaintenancePreventiveClient.removePlan('p1','Teste remoção');
+  if(removedPlan.status!=='ARCHIVED'||removedPlan.removalReason!=='Teste remoção')throw new Error('MaintenancePreventiveClient.removePlan failed to preserve archived response');
+
   const policyRule={warningKm:2500,urgentKm:800,warningDays:20,urgentDays:7,toleranceKm:300,toleranceDays:1};
   const warningProjection=projectMaintenancePlan(basePlan as any,9000,'2026-08-01',policyRule);
   if(warningProjection.projectedStage!=='KM1000'||warningProjection.remainingKm!==2000)throw new Error('Configured KM warning threshold was ignored');
@@ -49,6 +57,16 @@ try{
   let invalidRuleAccepted=false;
   try{await MaintenancePreventiveClient.getGlobalRule();invalidRuleAccepted=true;}catch{}
   if(invalidRuleAccepted)throw new Error('Non-numeric maintenance rule must fail closed');
+
+  mock({item:{...baseRule,scopeType:'CATEGORY',scopeKey:'MOTORCYCLE'}});
+  const categoryRule=await MaintenancePreventiveClient.getGlobalRule();
+  if(categoryRule.scopeType!=='CATEGORY'||categoryRule.scopeKey!=='MOTORCYCLE')throw new Error('CATEGORY scopeType was not preserved');
+  for(const rejectedScope of ['MODEL','MAINTENANCE_TYPE','VEHICLE']){
+    mock({item:{...baseRule,scopeType:rejectedScope}});
+    let accepted=false;
+    try{await MaintenancePreventiveClient.getGlobalRule();accepted=true;}catch{}
+    if(accepted)throw new Error(`Removed scopeType ${rejectedScope} must fail closed`);
+  }
 
   mock({items:[baseOil]});
   const [oil]=await MaintenancePreventiveClient.listOilChanges();

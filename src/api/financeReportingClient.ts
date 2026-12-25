@@ -1,10 +1,12 @@
+import { markBusinessError, readErrorResponse } from './apiErrorPresentation';
 import { AccountingRegime } from '../types/enums';
 import { CashFlowReport, DREReport, VehicleProfitabilityReport } from '../types/reports';
 
 export class FinanceReportingApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, exibivel: boolean) {
     super(message);
     this.name = 'FinanceReportingApiError';
+    markBusinessError(this, exibivel);
   }
 }
 
@@ -43,6 +45,7 @@ function validateDREReport(value: unknown): DREReport {
 function validateVehicleProfitabilityReport(value: unknown): VehicleProfitabilityReport {
   const report = asRecord(value);
   const numericFields = [
+    'kmTraveledPeriod',
     'rentalIncome', 'kmExcessIncome', 'finesReimbursedIncome', 'otherIncome',
     'totalIncome', 'grossRevenue', 'maintenanceExpense', 'insuranceExpense',
     'trackerExpense', 'documentationExpense', 'finesCompanyExpense',
@@ -96,14 +99,10 @@ function validateCashFlowReport(value: unknown): CashFlowReport {
   return report as unknown as CashFlowReport;
 }
 
-async function errorMessage(response: Response, fallback: string): Promise<string> {
-  try {
-    const payload = asRecord(await response.json());
-    if (typeof payload.error === 'string' && payload.error) return payload.error;
-  } catch {
-    // Fail closed: reporting never falls back to browser financial repositories.
-  }
-  return fallback;
+async function erroDaApi(response: Response, fallbackTecnico: string): Promise<FinanceReportingApiError> {
+  // Fail closed: relatorio nunca cai para repositorio financeiro do navegador.
+  const { message, exibivel } = await readErrorResponse(response, fallbackTecnico);
+  return new FinanceReportingApiError(response.status, message, exibivel);
 }
 
 export class FinanceReportingClient {
@@ -119,10 +118,7 @@ export class FinanceReportingClient {
     });
 
     if (!response.ok) {
-      throw new FinanceReportingApiError(
-        response.status,
-        await errorMessage(response, `DRE report request failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `DRE report request failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());
@@ -142,14 +138,33 @@ export class FinanceReportingClient {
     });
 
     if (!response.ok) {
-      throw new FinanceReportingApiError(
-        response.status,
-        await errorMessage(response, `Vehicle profitability request failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `Vehicle profitability request failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());
     return validateVehicleProfitabilityReport(payload.report);
+  }
+
+  static async getFleetProfitability(
+    periodStart: string,
+    periodEnd: string,
+    regime: AccountingRegime
+  ): Promise<VehicleProfitabilityReport[]> {
+    const params = new URLSearchParams({ start: periodStart, end: periodEnd, regime });
+    const response = await fetch(`/api/finance/reports/fleet-profitability?${params.toString()}`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+
+    if (!response.ok) {
+      throw await erroDaApi(response, `Fleet profitability request failed (${response.status})`);
+    }
+
+    const payload = asRecord(await response.json());
+    if (!Array.isArray(payload.items)) {
+      throw new Error('Invalid fleet profitability payload');
+    }
+    return payload.items.map((item) => validateVehicleProfitabilityReport(item));
   }
 
   static async getCashFlow(periodStart: string, periodEnd: string): Promise<CashFlowReport> {
@@ -160,10 +175,7 @@ export class FinanceReportingClient {
     });
 
     if (!response.ok) {
-      throw new FinanceReportingApiError(
-        response.status,
-        await errorMessage(response, `Cash-flow report request failed (${response.status})`)
-      );
+      throw await erroDaApi(response, `Cash-flow report request failed (${response.status})`);
     }
 
     const payload = asRecord(await response.json());

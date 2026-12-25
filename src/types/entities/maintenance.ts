@@ -12,7 +12,7 @@ export interface Maintenance {
   accountPayableId?: string; receiptUrls?: string[]; notes?: string; createdAt: string; updatedAt: string;
 }
 
-export type WorkOrderStatus = 'OPEN' | 'IN_PROGRESS' | 'WAITING_PARTS' | 'WAITING_APPROVAL' | 'COMPLETED' | 'CANCELLED';
+export type WorkOrderStatus = 'OPEN' | 'IN_PROGRESS' | 'WAITING_PARTS' | 'WAITING_APPROVAL' | 'COMPLETED' | 'CANCELLED' | 'ARCHIVED';
 export interface WorkOrderPartItem { id:string; partId?:string; description:string; quantity:number; unitCost:number; totalCost:number; }
 export interface WorkOrderServiceItem { id:string; serviceId?:string; description:string; quantity:number; unitCost:number; totalCost:number; }
 export interface WorkOrderLaborItem { id:string; description:string; hours:number; hourlyRate:number; totalCost:number; }
@@ -37,14 +37,15 @@ export interface Part {
 export interface ServiceItem { id:string; companyId:string; name:string; description?:string; category:string; defaultCost:number; status:'ACTIVE'|'INACTIVE'; createdAt:string; updatedAt:string; }
 
 export type MaintenancePlanPriority = 'LOW'|'MEDIUM'|'HIGH'|'CRITICAL';
-export type MaintenancePlanStatus = 'ACTIVE'|'PAUSED'|'COMPLETED';
+export type MaintenancePlanStatus = 'ACTIVE'|'PAUSED'|'COMPLETED'|'ARCHIVED';
 export type MaintenanceDueStage = 'NONE'|'D90'|'D60'|'D30'|'D15'|'D7'|'DUE_TODAY'|'POST_DUE'|'KM1000'|'KM500'|'DUE_KM'|'OVERDUE_KM';
-export type MaintenanceProjectedStatus = 'OK'|'UPCOMING'|'DUE'|'OVERDUE'|'PAUSED'|'COMPLETED';
+export type MaintenanceProjectedStatus = 'OK'|'UPCOMING'|'DUE'|'OVERDUE'|'PAUSED'|'COMPLETED'|'ARCHIVED';
 export interface MaintenancePlan {
-  id:string; companyId:string; vehicleId:string; name:string; maintenanceType:string; intervalKm?:number; intervalDays?:number;
+  id:string; companyId:string; vehicleId:string; templateId?:string; name:string; maintenanceType:string; intervalKm?:number; intervalDays?:number;
   lastExecutionKm?:number; lastExecutionDate?:string; nextDueKm?:number; nextDueDate?:string; priority:MaintenancePlanPriority; estimatedCost?:number;
   status:MaintenancePlanStatus; notes?:string; lastWorkOrderId?:string; cycleSequence:number; createdBy:string; createdAt:string; updatedAt:string;
   projectedStatus?:MaintenanceProjectedStatus; projectedStage?:MaintenanceDueStage; dueReference?:string; remainingKm?:number; remainingDays?:number;
+  removedAt?:string; removedBy?:string; removalReason?:string;
 }
 
 export interface OilChangeRecord {

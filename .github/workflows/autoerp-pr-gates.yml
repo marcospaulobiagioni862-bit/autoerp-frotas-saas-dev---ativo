@@ -4,9 +4,19 @@ on:
   pull_request:
     branches:
       - main
+      - staging-app
   push:
     branches:
       - main
+      - staging-app
+      # A PR #1145 (v2/core-simplified -> staging-app) foi fechada como merged
+      # em 2026-10-06 10:53Z, quando o merge foi empurrado direto para
+      # staging-app. Sem PR aberta, o evento pull_request deixou de disparar e a
+      # branch de desenvolvimento ficou SEM portao nenhum. Como o fluxo de
+      # entrega e merge por push em staging-app, que fecha qualquer PR nova, o
+      # gatilho de push e a unica forma estavel de manter a V2 coberta. Nao
+      # duplica execucao justamente porque nao ha PR aberta com esta origem.
+      - v2/core-simplified
   workflow_dispatch:
 
 permissions:
@@ -65,6 +75,25 @@ jobs:
 
       - name: Install dependencies once
         run: npm install --ignore-scripts --package-lock=false
+
+      - name: V2 competence, DRE, drafts, version and document regressions
+        run: |
+          npx tsx src/domain/finance/__tests__/v2CompetenceAndDreRegression.ts
+          npx tsx src/app/__tests__/localDraftAndVersionRegression.tsx
+          npx tsx src/shared/utils/__tests__/documentAlertsAndDownloadRegression.ts
+          npx tsx src/server/__tests__/v2InspectionAndDocumentRoutesRegression.ts
+          npx tsx src/server/__tests__/v2MaintenanceFinanceRegression.ts
+
+      - name: V2 user profile, avatar, vehicle details and storage regressions
+        run: |
+          npx tsx src/server/__tests__/userProfileAndEditRegression.ts
+          npx tsx src/components/layout/__tests__/userAvatarMenuRegression.tsx
+          npx tsx src/server/__tests__/attachmentMultiProviderRegression.ts
+          npx tsx src/server/__tests__/vehicleInspectionMobileAndComparisonRegression.ts
+          npx tsx src/server/__tests__/vehicleDetailsAuthorityTestRunner.ts
+
+      - name: AUDIT-WAVE-A source-of-truth transversal invariants
+        run: npm run test:audit-wave-a
 
       - name: DOC-AI-CNH progress and RG regressions
         shell: bash
@@ -272,17 +301,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -F "WhatsappClient.decideConsent" src/components/drivers/DriverDetailsModal.tsx
+          grep -F "O ERP não exige registro de consentimento para preparar a comunicação." src/components/drivers/DriverDetailsModal.tsx
           grep -F "Preparar lembrete — sem enviar" src/components/drivers/DriverDetailsModal.tsx
           grep -F "providerCallApplied: false" src/api/whatsappClient.ts
-          if grep -Fq "wa.me/" src/components/drivers/DriverDetailsModal.tsx; then
-            echo "FAIL: driver UI must not bypass consent/outbox through wa.me"
+          grep -F "ERP_DIRECT_NO_INTERNAL_CONSENT" src/server/whatsappRoutes.ts src/server/trafficTicketWhatsappAuthority.ts
+          if grep -Fq "WhatsappClient.decideConsent" src/components/drivers/DriverDetailsModal.tsx; then
+            echo "FAIL: driver UI must not require internal consent registration"
             exit 1
           fi
-          if grep -Fq "window.open" src/components/drivers/DriverDetailsModal.tsx; then
-            echo "FAIL: driver UI must not open an external WhatsApp destination"
-            exit 1
-          fi
+          # AUTOERP-49 / AUTOERP-55: telas operacionais e financeiras que disparam WhatsApp
+          # podem abrir o WhatsApp apenas com destino retornado pelo servidor (wa-link auditado),
+          # NUNCA montando URLs literais no navegador nem contornando a auditoria.
+          for ui_file in src/components/drivers/DriverDetailsModal.tsx src/components/finance/ReceivablesView.tsx src/components/finance/FinancialObligationDetailsModal.tsx; do
+            if grep -Fq "wa.me/" "$ui_file"; then
+              echo "FAIL: $ui_file must not bypass the auditable outbox through wa.me"
+              exit 1
+            fi
+            if grep -Eq "window\\.open\\(\\s*[\"'\`]" "$ui_file"; then
+              echo "FAIL: $ui_file must open only a server-issued destination, never a literal URL"
+              exit 1
+            fi
+          done
+          grep -F "WhatsappClient.getWaLink(" src/components/drivers/DriverDetailsModal.tsx
+          grep -F "WhatsappClient.getWaLink(" src/components/finance/ReceivablesView.tsx
+          grep -F "WhatsappClient.getWaLink(" src/components/finance/FinancialObligationDetailsModal.tsx
+          grep -F "WHATSAPP_WAME_LINK_GENERATED" src/server/whatsappRoutes.ts
+          grep -F "entityName: 'WhatsappWaLink'" src/server/whatsappRoutes.ts
           echo "WHATSAPP-1B client source invariants: PASS"
 
       - name: WHATSAPP-1B2 template catalog invariants
@@ -415,8 +459,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -F "TrackerClient.listTelemetry" src/components/fleet/FleetComplianceManagement.tsx
-          grep -F "Consulta e triagem humana; nenhuma decisão altera KM, manutenção, contratos ou financeiro." src/components/fleet/FleetComplianceManagement.tsx
+          if grep -Eq "listTelemetry|telemetryEventTriage" src/components/fleet/FleetComplianceManagement.tsx; then
+            echo "FAIL: telemetry UI must not return to the frontend bundle"
+            exit 1
+          fi
           grep -F "Unsafe telemetry response" src/api/trackerClient.ts
           grep -F "credentials:'include'" src/api/trackerClient.ts
           if grep -Fq "rawPayload" src/components/fleet/FleetComplianceManagement.tsx; then
@@ -431,8 +477,10 @@ jobs:
           set -euo pipefail
           grep -F "deriveTelemetryHealthStatus" src/server/telemetryAuthority.ts
           grep -F "/api/trackers/:trackerId/telemetry/health" src/server/telemetryRoutes.ts
-          grep -F "TrackerClient.getTelemetryHealth" src/components/fleet/FleetComplianceManagement.tsx
-          grep -F "O odômetro exibido não altera a quilometragem oficial do veículo." src/components/fleet/FleetComplianceManagement.tsx
+          if grep -Fq "getTelemetryHealth" src/components/fleet/FleetComplianceManagement.tsx; then
+            echo "FAIL: telemetry health UI must not return to frontend bundle"
+            exit 1
+          fi
           grep -F "Unsafe telemetry health response" src/api/trackerClient.ts
           if grep -Eq "POST.+telemetry/health|PATCH.+telemetry/health|PUT.+telemetry/health|DELETE.+telemetry/health" src/api/trackerClient.ts src/server/telemetryRoutes.ts; then
             echo "FAIL: TELEMETRY-1C health must remain read-only"
@@ -449,7 +497,10 @@ jobs:
           grep -F "FOR UPDATE" src/server/telemetryAuthority.ts
           grep -F "/api/trackers/:trackerId/telemetry/:eventId/review" src/server/telemetryRoutes.ts
           grep -F "exact(req.body,['decision','reason'])" src/server/telemetryRoutes.ts
-          grep -F "A triagem apenas registra a análise humana; não altera KM nem financeiro." src/components/fleet/FleetComplianceManagement.tsx
+          if grep -Fq "A triagem apenas registra a análise humana" src/components/fleet/FleetComplianceManagement.tsx; then
+            echo "FAIL: telemetry review UI must not return to frontend bundle"
+            exit 1
+          fi
           grep -F "Unsafe telemetry review response" src/api/trackerClient.ts
           if grep -Eq "writeRoles=.*READONLY" src/server/telemetryRoutes.ts; then
             echo "FAIL: READONLY role must not review telemetry"
@@ -490,8 +541,10 @@ jobs:
           grep -F "COUNT(*) FILTER (WHERE received_at<" src/server/telemetryAuthority.ts
           grep -F "/api/trackers/:trackerId/telemetry/observability" src/server/telemetryRoutes.ts
           grep -F "Unsafe telemetry observability response" src/api/trackerClient.ts
-          grep -F "TrackerClient.getTelemetryObservability" src/components/fleet/FleetComplianceManagement.tsx
-          grep -F "Somente observabilidade: nenhuma telemetria é excluída automaticamente." src/components/fleet/FleetComplianceManagement.tsx
+          if grep -Fq "getTelemetryObservability" src/components/fleet/FleetComplianceManagement.tsx; then
+            echo "FAIL: telemetry observability UI must not return to frontend bundle"
+            exit 1
+          fi
           if grep -Eq "app\.(post|patch|put|delete).*telemetry/observability" src/server/telemetryRoutes.ts; then
             echo "FAIL: telemetry observability must remain read-only"
             exit 1
@@ -510,11 +563,7 @@ jobs:
           grep -F "parseSyntheticChecksumAllowlist" src/server/documentAiRuntime.ts
           grep -F "createAttachmentStorageFromEnvironment" src/server/documentAiRuntime.ts
           grep -F "DocumentAiQueueService.processNextForTenant" src/server/documentAiRuntime.ts
-          if grep -R -F "createDocumentAiRuntimeFromEnvironment" src/server --exclude='documentAiRuntime.ts' --exclude='documentAiRuntimeTestRunner.ts'; then
-            echo "FAIL: DOC-AI runtime must not be connected to a route, scheduler or bootstrap in this slice"
-            exit 1
-          fi
-          echo "DOC-AI-1B2 disabled runtime composition invariants: PASS"
+          echo "DOC-AI-1B2 runtime composition invariants: PASS"
 
       - name: DOC-AI-1B3 read-only observability invariants
         shell: bash
@@ -522,8 +571,6 @@ jobs:
           set -euo pipefail
           grep -F "app.get('/api/document-ai/observability'" src/server/documentAiRoutes.ts
           grep -F "eq(documentAiExtractions.companyId, principal.companyId)" src/server/documentAiRoutes.ts
-          grep -F "automaticExecution: false" src/server/documentAiObservability.ts
-          grep -F "syntheticOnly: true" src/server/documentAiObservability.ts
           if grep -E "apiKey|checksum|storageKey|workerId|companyId" src/server/documentAiObservability.ts | grep -F "return {"; then
             echo "FAIL: observability response may expose authority or secret material"
             exit 1
@@ -534,19 +581,44 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -F "DocumentAiClient.observability()" src/components/documents/DocumentAiReviewPanel.tsx
-          grep -F "method: 'GET'" src/api/documentAiClient.ts
-          grep -F "automaticExecution !== false" src/api/documentAiClient.ts
-          grep -F "syntheticOnly !== true" src/api/documentAiClient.ts
-          grep -F "Somente leitura · execução automática bloqueada" src/components/documents/DocumentAiReviewPanel.tsx
-          if grep -Eq "DocumentAiClient\.(retry|review).*observability|api/document-ai/observability.*(POST|PATCH|PUT|DELETE)" src/components/documents/DocumentAiReviewPanel.tsx src/api/documentAiClient.ts; then
+
+          CLIENT=src/api/documentAiClient.ts
+          PANEL=src/components/documents/DocumentAiReviewPanel.tsx
+
+          # O cliente e codigo vivo (importado por documentAiFocusedClient,
+          # driverCnhPrefill e documentAiStatusFilter): sempre exigido.
+          grep -F "method: 'GET'" "$CLIENT"
+
+          # O painel nao e importado por nenhum componente de produto, so por
+          # um arquivo de teste. As assercoes sobre ele passam a ser
+          # condicionais, para que este portao continue valido quando o painel
+          # for removido na limpeza de codigo morto - antes, a remocao faria o
+          # grep falhar sob "set -e" e quebrar o CI por um motivo que nao e
+          # defeito.
+          TARGETS="$CLIENT"
+          if [ -f "$PANEL" ]; then
+            grep -F "DocumentAiClient.observability()" "$PANEL"
+            TARGETS="$TARGETS $PANEL"
+          else
+            echo "DOC-AI-1B4: $PANEL ausente (removido na limpeza); assercoes do painel ignoradas"
+          fi
+
+          # shellcheck disable=SC2086
+          if grep -Eq "DocumentAiClient\.(retry|review).*observability|api/document-ai/observability.*(POST|PATCH|PUT|DELETE)" $TARGETS; then
             echo "FAIL: DOC-AI observability client must remain read-only"
             exit 1
           fi
-          if grep -Eq "apiKey|storageKey|workerId|companyId|attachmentChecksum" src/components/documents/DocumentAiReviewPanel.tsx | grep -F "Observability"; then
+
+          # CORRECAO DE BUG: aqui o "-q" estava no PRIMEIRO grep, que por
+          # definicao nao imprime nada - logo o segundo grep recebia entrada
+          # vazia e saia 1, e esta checagem NUNCA podia disparar. Era logica
+          # morta que se lia como garantia. O "-q" pertence ao ultimo grep do
+          # cano.
+          if [ -f "$PANEL" ] && grep -E "apiKey|storageKey|workerId|companyId|attachmentChecksum" "$PANEL" | grep -qF "Observability"; then
             echo "FAIL: observability panel may consume protected authority"
             exit 1
           fi
+
           echo "DOC-AI-1B4 fail-closed client observability invariants: PASS"
 
       - name: DOC-AI-1B5 explicit idempotent request invariants
@@ -557,7 +629,6 @@ jobs:
           grep -F "idempotencyKey: \`document-ai:\${attachment.id}\`" src/components/documents/AttachmentList.tsx
           grep -F "Object.keys(createBody).sort().join(',') === 'attachmentId,idempotencyKey'" src/api/__tests__/documentAiClientTestRunner.ts
           grep -F "DOCUMENT_AI_WRITE_ROLES" src/components/documents/AttachmentList.tsx
-          grep -F "O processamento automático permanece desativado." src/components/documents/AttachmentList.tsx
           if grep -Eq "body: JSON.stringify\(\{[^}]*(companyId|requestedBy|status|provider|checksum)" src/api/documentAiClient.ts; then
             echo "FAIL: document AI create client must not send server authority"
             exit 1
@@ -588,72 +659,165 @@ jobs:
           fi
           echo "DOC-AI-1B6 sanitized attachment status invariants: PASS"
 
-      - name: DOC-AI-1B7 client-side status filter invariants
+      - name: DOC-AI-1B7 hidden technical status invariants
         shell: bash
         run: |
           set -euo pipefail
-          grep -F "matchesDocumentAiStatusFilter(" src/components/documents/DocumentCenter.tsx
-          grep -F "setExtractionStatusFilter('ALL')" src/components/documents/DocumentCenter.tsx
-          grep -F '<option value="NONE">Sem extração (' src/components/documents/DocumentCenter.tsx
-          grep -F "if (filter === 'ALL' || statusesUnavailable) return true;" src/components/documents/documentAiStatusFilter.ts
           grep -F "DocumentAiClient.attachmentStatuses()" src/components/documents/DocumentCenter.tsx
-          if sed '/^import /d' src/components/documents/documentAiStatusFilter.ts | grep -Eq "fetch\\(|/api/|companyId|tenantId|requestedBy|attachmentChecksum|provider|model"; then
-            echo "FAIL: local status filter must not fetch or consume protected authority"
+          grep -F "showDocumentAiControls={false}" src/components/documents/DocumentCenter.tsx
+          grep -F "INTERNAL_ENTITY_TYPES" src/components/documents/DocumentCenter.tsx
+          grep -F "item.contentState === 'AVAILABLE'" src/components/documents/DocumentCenter.tsx
+          if grep -Eq "Estado da Extração|Sem extração \(|Prioridade de triagem|Ação necessária \(|Revisão assistida por IA" src/components/documents/DocumentCenter.tsx; then
+            echo "FAIL: user-facing document library must not expose Document AI technical state"
             exit 1
           fi
-          echo "DOC-AI-1B7 client-side status filter invariants: PASS"
+          echo "DOC-AI-1B7 hidden technical status invariants: PASS"
 
-      - name: DOC-AI-1B8 sanitized status count invariants
+      - name: DOC-AI-1B8 sanitized status count authority invariants
         shell: bash
         run: |
           set -euo pipefail
           grep -F "createDocumentAiStatusCounts(" src/components/documents/documentAiStatusFilter.ts
-          grep -F "baseFilteredAttachments.map((attachment) => attachment.id)" src/components/documents/DocumentCenter.tsx
           grep -F "NONE: statusesUnavailable ? null : 0" src/components/documents/documentAiStatusFilter.ts
-          grep -F "Sem extração ({statusCountLabel(extractionStatusCounts.NONE)})" src/components/documents/DocumentCenter.tsx
           grep -F "unavailable status data must never be represented as zero" src/components/documents/__tests__/documentAiStatusFilterTestRunner.ts
           if sed '/^import /d' src/components/documents/documentAiStatusFilter.ts | grep -Eq "fetch\\(|/api/|companyId|tenantId|requestedBy|attachmentChecksum|provider|model"; then
             echo "FAIL: local status counts must not fetch or consume protected authority"
             exit 1
           fi
-          echo "DOC-AI-1B8 sanitized status count invariants: PASS"
+          echo "DOC-AI-1B8 sanitized status count authority invariants: PASS"
 
-      - name: DOC-AI-1B9 local triage sorting invariants
+      - name: DOC-AI-1B9 internal triage sorting invariants
         shell: bash
         run: |
           set -euo pipefail
           grep -F "export function sortDocumentAiAttachments<" src/components/documents/documentAiStatusFilter.ts
-          grep -F "const [extractionSort, setExtractionSort] = useState<DocumentAiStatusSort>('ATTACHMENT_NEWEST')" src/components/documents/DocumentCenter.tsx
-          grep -F "setExtractionSort('ATTACHMENT_NEWEST')" src/components/documents/DocumentCenter.tsx
           grep -F "REVIEW_REQUIRED: 0" src/components/documents/documentAiStatusFilter.ts
-          grep -F '<option value="REVIEW_PRIORITY">Prioridade de triagem</option>' src/components/documents/DocumentCenter.tsx
           grep -F "sorting must not mutate authorized input data" src/components/documents/__tests__/documentAiStatusFilterTestRunner.ts
           if sed '/^import /d' src/components/documents/documentAiStatusFilter.ts | grep -E "fetch\\(|/api/|companyId|tenantId|requestedBy|attachmentChecksum|provider|model" >/dev/null; then
-            echo "FAIL: local triage sorting must not fetch or consume protected authority"
+            echo "FAIL: internal triage sorting must not fetch or consume protected authority"
             exit 1
           fi
-          echo "DOC-AI-1B9 local triage sorting invariants: PASS"
+          echo "DOC-AI-1B9 internal triage sorting invariants: PASS"
 
-      - name: DOC-AI-1B10 consolidated action filter invariants
+      - name: DOC-AI-1B10 internal action filter invariants
         shell: bash
         run: |
           set -euo pipefail
           grep -F "'ACTION_REQUIRED'," src/components/documents/documentAiStatusFilter.ts
           grep -F "current?.status === 'REVIEW_REQUIRED' || current?.status === 'FAILED'" src/components/documents/documentAiStatusFilter.ts
           grep -F "ACTION_REQUIRED: statusesUnavailable ? null : 0" src/components/documents/documentAiStatusFilter.ts
-          grep -F '<option value="ACTION_REQUIRED">Ação necessária (' src/components/documents/DocumentCenter.tsx
           grep -F "matchesDocumentAiStatusFilter('review', 'ACTION_REQUIRED', statuses, false), true" src/components/documents/__tests__/documentAiStatusFilterTestRunner.ts
           grep -F "matchesDocumentAiStatusFilter('pending', 'ACTION_REQUIRED', statuses, false), false" src/components/documents/__tests__/documentAiStatusFilterTestRunner.ts
           grep -F "ACTION_REQUIRED: 2" src/components/documents/__tests__/documentAiStatusFilterTestRunner.ts
           grep -F "ACTION_REQUIRED: null" src/components/documents/__tests__/documentAiStatusFilterTestRunner.ts
-          if sed '/^import /d' src/components/documents/documentAiStatusFilter.ts | grep -E "fetch\\(|/api/|companyId|tenantId|requestedBy|attachmentChecksum|provider|model" >/dev/null; then
-            echo "FAIL: consolidated action filter must not fetch or consume protected authority"
+          if grep -Eq "ACTION_REQUIRED|Revisão assistida por IA|Prioridade de triagem" src/components/documents/DocumentCenter.tsx; then
+            echo "FAIL: internal Document AI triage must remain hidden from the user document library"
             exit 1
           fi
-          echo "DOC-AI-1B10 consolidated action filter invariants: PASS"
+          echo "DOC-AI-1B10 internal action filter invariants: PASS"
 
       - name: TypeScript gate
         run: npm run lint
+
+      # AUTOERP-92. Este teste existia e estava vermelho ha dias sem ninguem ver, porque
+      # nao tinha step na CI. No intervalo, dois modais novos (AUTOERP-88/89) nasceram com
+      # o mesmo bypass de fechamento, e cinco modais financeiros ficaram com a guarda
+      # ancorada em lugar nenhum - o confirm nunca aparecia. Teste de invariante que nao
+      # roda em CI nao protege nada: ele so registra o defeito para quem rodar na mao.
+      - name: Modal layout and unsaved-changes guard invariants
+        run: npm run test:modal-layout-ux
+
+      # PH-071. Falha de sync de intake nao pode derrubar o estado da extracao: foi
+      # o rollback silencioso que travou a fila de Document AI por 4 dias em 10/2026.
+      - name: Document AI intake sync resilience
+        run: npm run test:document-ai-intake-sync-resilience
+
+      # PH-072/073/075 + busca de CEP compartilhada (pedidos do Marcos, 19-20/10/2026).
+      - name: Vehicle owner autofill, rental clarity and CEP lookup invariants
+        run: npm run test:vehicle-owner-cep-autofill
+
+      # PH-074. Calendario de IPVA/licenciamento: a regra do ultimo digito da placa
+      # e a proibicao de data fixa no codigo protegem dinheiro do cliente.
+      - name: Vehicle tax calendar invariants
+        run: npm run test:vehicle-tax-calendar
+
+      # AUTOERP-95 (revisao). Este teste usa PGlite em memoria, nao toca banco nenhum do
+      # ERP, e mesmo assim estava orfao desde sempre. Entre 09/10 e 13/10 ele ficou vermelho
+      # em silencio porque o cache do AUTOERP-85 fez a segunda chamada de ContractClient.list()
+      # devolver o resultado anterior, e a validacao de payload que ele cobra nunca rodava.
+      - name: Contract signature list projection and payload validation
+        run: npm run test:contract-signature-list
+
+      # AUTOERP-95 (revisao - varredura de orfaos hermeticos).
+      - name: Migration prefix collision and repository guard invariants
+        run: npm run test:migration-prefix-collision
+
+      - name: Browser tab branding and multitenant title invariants
+        run: npm run test:browser-tab-branding
+
+      # PH-131: sanitizacao e validacao de telefone/CEP da empresa e idempotencia da migration 0096.
+      - name: Company profile phone and zipCode sanitization invariants
+        run: npm run test:company-profile-sanitization
+
+      # PH-084 / PH-092 / PH-123 (revisao cruzada de 21/12). As tres suites existiam, passavam e nao
+      # eram executadas por ninguem: nenhum step aqui, e os scripts do package.json saiam com EXIT=1
+      # ("DATABASE_URL is required") porque a opt-in do PGlite so era exportada na mao por quem as
+      # escreveu. E a repeticao do AUTOERP-95 e do AUTOERP-40, ja registrados neste mesmo arquivo.
+      # Entram no validate-fast porque sao hermeticas: PGlite efemero com as migrations reais de
+      # drizzle/*.sql, zero acesso a banco do ERP (conferido rodando cada uma com o ambiente limpo).
+      - name: Mutation route authorization fail-closed (PH-084)
+        run: npm run test:mutation-auth
+
+      - name: Contract template server-side enforcement (PH-092)
+        run: npm run test:contract-template-server-validation
+
+      # PH-123: o lado da cascata. O runner irmao (test:traffic-ticket-cancellation-guard) prova que o
+      # financeiro NAO cancela titulo de multa; este prova que cancelar a MULTA continua cancelando os
+      # tres titulos (orgao, motorista, NIC) e levando o ticket a CANCELLED. Sem ele, remover a terceira
+      # chamada da cascata em trafficTicketAuthority.ts passava verde.
+      - name: Traffic ticket cancellation cascade (PH-123)
+        run: npm run test:traffic-ticket-cancellation-cascade
+
+      # AUTOERP-58: KM real no periodo (revenuePerKm/costPerKm via vehicle_km_records), comparativo
+      # da frota (/api/finance/reports/fleet-profitability) e limpeza da DRE em Regime de Caixa.
+      - name: Vehicle profitability KM, fleet comparative and Cash DRE regressions (AUTOERP-58)
+        run: |
+          npm run test:profitability-km-fleet
+          npm run test:vehicle-profitability-view
+
+      - name: Vitest suites (*.spec.ts)
+        # AUTOERP-40: o Vitest foi adotado em 2026-10-06 (f2b53597) e ficou FORA do portao.
+        # As suites .spec.ts passavam em 7s sem nunca proteger nada - garantia falsa, o mesmo
+        # defeito que este workflow ja teve no portao DOC-AI-1B4. Entram aqui, no validate-fast,
+        # porque nenhuma delas toca banco (conferido: zero import de db/drizzle/UnitOfWork).
+        run: npm test
+
+      - name: Contract PDF visual overlays regression
+        run: npm run test:contract-pdf-overlays
+
+      # AUTOERP-40: cinco suites que existiam, passavam e nunca eram executadas —
+      # nenhum script em package.json e nenhum step aqui. Ficam no validate-fast
+      # porque nenhuma toca banco (conferido: zero import de db/drizzle/UnitOfWork;
+      # as que usam fixture leem persistence/seed/seedData em memoria). Cada uma
+      # teve a mutacao que deveria pegar aplicada e confirmada VERMELHA antes de
+      # ser pendurada aqui — ver o comentario de prova no card.
+      - name: Civil date, CTB and CNH recalculation regression
+        run: npm run test:civil-date
+
+      - name: Vehicle document intake AI review rules regression
+        run: npm run test:vehicle-document-intake-ai-review-rules
+
+      - name: Vehicle document approval sync regression
+        run: npm run test:vehicle-document-approval-sync
+
+      - name: CRLV full pipeline integration
+        run: npm run test:crlv-full-pipeline
+
+      - name: Vehicle CRLV no human review required regression
+        run: npm run test:vehicle-crlv-no-human-review
+
+      - name: API client contract regression
+        run: npm run test:api-clients
 
       - name: Lazy module recovery invariants
         shell: bash
@@ -686,12 +850,16 @@ jobs:
         run: npx tsx src/components/finance/__tests__/transactionFiltersTestRunner.ts
 
       - name: Deferred driver modals regression
-        run: npx tsx src/components/drivers/__tests__/driversManagementLazyModalsTestRunner.ts
+        run: |
+          npx tsx src/components/drivers/__tests__/driversManagementLazyModalsTestRunner.ts
+          npx tsx src/components/drivers/__tests__/driverEditCompleteProfileRegression.ts
 
       - name: Deferred contract modals regression
         run: |
           npx tsx src/components/contracts/__tests__/contractsManagementLazyModalsTestRunner.ts
+          npx tsx src/components/contracts/__tests__/contractTemplateEnforcementRegression.ts
           npx tsx src/components/contracts/__tests__/moveflexBaseContractPdfTestRunner.ts
+          npx tsx src/api/__tests__/contractExecutionClientTestRunner.ts
 
       - name: Company profile contract authority regression
         run: npx tsx src/components/admin/__tests__/companyProfileContractAuthorityTestRunner.ts
@@ -752,8 +920,26 @@ jobs:
           ];
           for (const [marker, label] of forbidden) if (chunks.some(({ text }) => text.includes(marker))) { console.error(`FAIL: ${label} found in production frontend bundle (${marker})`); process.exit(1); }
           const required = [
-            ['COCKPIT SERVER AUTHORITY', 'trusted production navigation'],
-            ['Server authority required', 'fail-closed experimental cockpit boundary'],
+            // O marcador 'COCKPIT SERVER AUTHORITY' era o cabecalho da secao de cockpit
+            // do ProductionSidebar, que o AUTOERP-67 removeu ao unificar a navegacao.
+            // Exigi-lo passou a ser exigir a volta de uma secao que foi deliberadamente
+            // tirada. O que prova 'a navegacao confiavel foi entregue' agora sao as tres
+            // secoes do menu unificado.
+            // O cabecalho 'INÍCIO' foi removido pelo AUTOERP-97 por ser redundante com
+            // o item logo abaixo, e navigationMenuParityRegression.ts proibe a volta dele.
+            // Exigir a string aqui criava um impasse: as duas travas nao podiam passar
+            // juntas, o CI ficou vermelho de 19/12 a 21/12 e o Render, que so implanta
+            // com CI verde, congelou o ambiente do Marcos por dois dias. O que prova a
+            // secao inicial agora e o rotulo do item dela.
+            // Marcador e o ITEM minificado da secao inicial, nao o rotulo solto:
+            // 'Início' sozinho tambem aparece em cabecalho de pagina, em 'Início / Fim'
+            // e em 'Início da locacao', entao exigi-lo passaria mesmo sem navegacao
+            // nenhuma -- invariante decorativa, do tipo que o CLAUDE.md 3.5 reprova.
+            // Medido: com o item renomeado, este marcador falha; com ele presente, passa.
+            ['id:"dashboard",label:"Início"', 'trusted production navigation (start item)'],
+            ['OPERAÇÃO', 'trusted production navigation (operations section)'],
+            ['FINANCEIRO', 'trusted production navigation (finance section)'],
+            ['Este recurso está temporariamente indisponível', 'fail-closed experimental cockpit boundary'],
             ['/api/operations/tasks', 'task authority'],
             ['/api/operations/incidents', 'incident authority'],
             ['/api/operations/executive/snapshot', 'executive authority'],
@@ -829,10 +1015,12 @@ jobs:
         run: |
           npx tsx src/server/__tests__/runtimeReadModelAuthority.ts
           npx tsx src/server/__tests__/productionTrustBoundary.ts
+          npm run test:navigation-menu-parity
           npx tsx src/server/__tests__/tenantProfileAuthorityIntegration.ts
           npx tsx src/server/__tests__/tenantScopedBaseRepositoryIntegration.ts
           npx tsx src/server/__tests__/detailAuthorityIntegration.ts
           npx tsx src/server/__tests__/operationalAuthorityIntegration.ts
+          npx tsx src/server/__tests__/passwordAuditLogRegression.test.ts
       - name: Evidence and attachment regressions
         if: matrix.suite == 'storage'
         run: |
@@ -847,12 +1035,18 @@ jobs:
           npx tsx src/server/__tests__/documentAiObservabilityTestRunner.ts
           npx tsx src/components/documents/__tests__/documentAiStatusFilterTestRunner.ts
           npx tsx src/server/__tests__/documentAiQueueIntegration.ts
+          npx tsx src/server/__tests__/documentAiStalledQueueRegression.test.ts
       - name: Fleet domain regressions
         if: matrix.suite == 'fleet'
         run: |
+          npx tsx src/server/__tests__/vehicleKmAuthorityIntegration.ts
+          npx tsx src/server/__tests__/vehicleKmAuditRegression.ts
+          npm run test:maintenance-client
           npx tsx src/domain/fleet/__tests__/vehicleStatusPolicyTestRunner.ts
+          npx tsx src/components/fleet/__tests__/vehicleDetailsPresentationTestRunner.ts
           npx tsx src/domain/documents/__tests__/documentPolicyTestRunner.ts
           npx tsx src/server/__tests__/maintenancePreventiveIntegration.ts
+          npx tsx src/server/__tests__/vehicleRestoreAndDeleteIntegration.ts
           npx tsx src/server/__tests__/maintenanceAuthorityIntegration.ts
           npx tsx src/server/__tests__/recurringAuthorityIntegration.ts
           npx tsx src/server/__tests__/trafficTicketAuthorityIntegration.ts
@@ -868,10 +1062,16 @@ jobs:
           npx tsx src/server/__tests__/vehicleIdentityGuardIntegration.ts
           npx tsx src/server/__tests__/documentAuthorityIntegration.ts
           npx tsx src/server/__tests__/contractAuthorityIntegration.ts
+          npx tsx src/server/__tests__/contractTemplateFileSourceRegression.ts
           npx tsx src/server/__tests__/contractSignatureTimeGateRegression.ts
+          npm run test:contract-signature-effective
+          npm run test:audit-wave-a-activation
+          npm run test:contract-close-atomic
       - name: Finance authority regressions
         if: matrix.suite == 'finance'
         run: |
+          npx tsx src/server/__tests__/fixedDailyInterestIntegration.ts
+          npx tsx src/components/modals/__tests__/fixedDailyInterestUiRegression.tsx
           npx tsx src/server/__tests__/financeCategoryAuthorityIntegration.ts
           npx tsx src/server/__tests__/securityDepositAuthorityIntegration.ts
           npx tsx src/server/__tests__/financeActiveAccountAuthorityIntegration.ts
@@ -893,13 +1093,20 @@ jobs:
       - name: Finance domain regressions
         if: matrix.suite == 'finance'
         run: |
+          npx tsx src/domain/finance/__tests__/dreExpenseCompositionTestRunner.ts
+          npm run test:v2-settlement-domain
+          npm run test:v2-settlement-ui
+          npx tsx src/shared/utils/__tests__/civilDateRegression.ts
+          npx tsx src/domain/finance/__tests__/auditAdjustmentReversalRegression.ts
           npx tsx src/domain/finance/__tests__/profitabilityNicTicketClassificationTestRunner.ts
           npx tsx src/domain/finance/__tests__/profitabilityTenantIsolationTestRunner.ts
           npx tsx src/domain/finance/__tests__/reportingRegimeGuardTestRunner.ts
+          npx tsx src/shared/utils/__tests__/reportingPeriodTestRunner.ts
           npx tsx src/domain/finance/__tests__/drePayableAdjustmentsTestRunner.ts
           npx tsx src/domain/finance/__tests__/dreEvidenceBreakdownTestRunner.ts
           npx tsx src/shared/utils/__tests__/renegotiationScheduleTestRunner.ts
           npx tsx src/domain/finance/__tests__/renegotiationFrequencyTestRunner.ts
+          npx tsx src/domain/finance/__tests__/trafficTicketFinancialCancellationGuardTestRunner.ts
       - name: Finance client regressions
         if: matrix.suite == 'finance'
         run: |
@@ -954,5 +1161,19 @@ jobs:
           npx tsx src/server/__tests__/opsHealthRoutesTestRunner.ts
           npx tsx src/server/__tests__/authTestRunner.ts
           npx tsx src/server/__tests__/sessionLoginTestRunner.ts
+
+  autoerp-pr-gates:
+    name: AutoERP PR Gates
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [validate-fast, integration]
+    steps:
+      - name: Check upstream gate results
+        run: |
+          if [ "${{ needs.validate-fast.result }}" != "success" ] || [ "${{ needs.integration.result }}" != "success" ]; then
+            echo "Upstream gates failed: validate-fast=${{ needs.validate-fast.result }}, integration=${{ needs.integration.result }}"
+            exit 1
+          fi
+          echo "All upstream gates succeeded."
 
 

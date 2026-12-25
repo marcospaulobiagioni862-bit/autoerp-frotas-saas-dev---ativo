@@ -1,7 +1,8 @@
+import { confirmDiscardUnsavedChanges, clearAllUnsavedChanges } from '../../app/unsavedChangesAuthority';
 import React, { lazy, Suspense, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import { LazyModuleErrorBoundary } from '../common/LazyModuleErrorBoundary';
-import { LayoutDashboard, TrendingUp, CreditCard, ArrowRightLeft, PieChart, CalendarRange, SlidersHorizontal, Banknote, ShieldAlert, Landmark } from 'lucide-react';
+import { LayoutDashboard, TrendingUp, CreditCard, ArrowRightLeft, Banknote, PieChart, Settings } from 'lucide-react';
 import { AccountReceivable, AccountPayable } from '../../types/entities';
 
 const FinanceOverviewView=lazy(()=>import('./FinanceOverviewView').then(module=>({default:module.FinanceOverviewView})));
@@ -19,93 +20,119 @@ const FinancialMasterDataView=lazy(()=>import('./FinancialMasterDataView').then(
 type FinanceSubTab = 'overview' | 'receivables' | 'payables' | 'transactions' | 'cashflow' | 'delinquency' | 'reconciliation' | 'cards' | 'periods' | 'dre' | 'settings';
 
 interface FinanceHubViewProps {
-  initialSubTab?: FinanceSubTab;
-  onOpenReceiptModal: (rec: AccountReceivable) => void;
-  onOpenPaymentModal: (pay: AccountPayable) => void;
-  onOpenTransferModal: () => void;
-  onOpenRenegotiationModal: (recs: AccountReceivable[]) => void;
+ refreshVersion?: number;
+ initialSubTab?: FinanceSubTab;
+ pendingReceivablesCount?: number;
+ pendingPayablesCount?: number;
+ onOpenReceiptModal: (rec: AccountReceivable) => void;
+ onOpenPaymentModal: (pay: AccountPayable) => void;
+ onOpenTransferModal: () => void;
+ onOpenRenegotiationModal: (recs: AccountReceivable[]) => void;
 }
 
 export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
-  initialSubTab = 'overview',
-  onOpenReceiptModal,
-  onOpenPaymentModal,
-  onOpenTransferModal,
-  onOpenRenegotiationModal,
+ initialSubTab = 'overview',
+ refreshVersion = 0,
+ pendingReceivablesCount = 0,
+ pendingPayablesCount = 0,
+ onOpenReceiptModal,
+ onOpenPaymentModal,
+ onOpenTransferModal,
+ onOpenRenegotiationModal,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<FinanceSubTab>(initialSubTab);
+ const [activeSubTab, setActiveSubTab] = useState<FinanceSubTab>(initialSubTab);
+ const navigate = (tab: FinanceSubTab) => { if (tab === activeSubTab || !confirmDiscardUnsavedChanges()) return; clearAllUnsavedChanges(); setActiveSubTab(tab); };
 
-  const subTabs = [
-    { id: 'overview' as const, label: 'Visão Geral', icon: LayoutDashboard },
-    { id: 'receivables' as const, label: 'Contas a Receber', icon: TrendingUp },
-    { id: 'payables' as const, label: 'Contas a Pagar', icon: CreditCard },
-    { id: 'transactions' as const, label: 'Movimentações', icon: ArrowRightLeft },
-    { id: 'cashflow' as const, label: 'Fluxo de Caixa', icon: Banknote },
-    { id: 'delinquency' as const, label: 'Inadimplência', icon: ShieldAlert },
-    { id: 'reconciliation' as const, label: 'Conciliação Bancária', icon: Landmark },
-    { id: 'cards' as const, label: 'Cartões / Faturas', icon: CreditCard },
-    { id: 'periods' as const, label: 'Períodos', icon: CalendarRange },
-    { id: 'dre' as const, label: 'DRE / Relatórios', icon: PieChart },
-    { id: 'settings' as const, label: 'Configurações', icon: SlidersHorizontal },
-  ];
+ const subTabs = [
+ { id: 'overview' as const, label: 'Resumo', icon: LayoutDashboard, badge: null, badgeColor: '' },
+ {
+ id: 'receivables' as const,
+ label: 'A Receber',
+ icon: TrendingUp,
+ badge: pendingReceivablesCount > 0 ? pendingReceivablesCount : null,
+ badgeColor: 'bg-success-bg text-success-text ',
+ },
+ {
+ id: 'payables' as const,
+ label: 'A Pagar',
+ icon: CreditCard,
+ badge: pendingPayablesCount > 0 ? pendingPayablesCount : null,
+ badgeColor: 'bg-warning-bg text-warning-text ',
+ },
+ { id: 'transactions' as const, label: 'Movimentações', icon: ArrowRightLeft, badge: null, badgeColor: '' },
+ { id: 'cashflow' as const, label: 'Fluxo de Caixa', icon: Banknote, badge: null, badgeColor: '' },
+ { id: 'dre' as const, label: 'DRE', icon: PieChart, badge: null, badgeColor: '' },
+ { id: 'settings' as const, label: 'Configurações', icon: Settings, badge: null, badgeColor: '' },
+ ];
 
-  return (
-    <div className="min-w-0 p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
-      <PageHeader
-        title="Financeiro"
-        description="Contas, movimentações, períodos contábeis, fluxo de caixa e visão financeira consolidada"
-        breadcrumb="Gestão Financeira & Motor de Pagamentos"
-      />
+ return (
+ <div className="min-w-0 p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
+ <PageHeader
+ title="Financeiro"
+ description="Contas a receber e pagar, movimentações, fluxo de caixa e relatórios"
+ breadcrumb="Financeiro"
+ />
 
-      <div className="min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-1.5 flex items-center gap-1 overflow-x-auto md:flex-wrap md:overflow-x-visible shadow-xs">
-        {subTabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeSubTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveSubTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all shrink-0 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                isActive
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+ <div className="min-w-0 bg-white dark:bg-graphite-900 border border-graphite-200 dark:border-graphite-800 rounded-xl p-1.5 flex items-center gap-1 overflow-x-auto md:flex-wrap md:overflow-x-visible shadow-xs">
+ {subTabs.map((tab) => {
+ const Icon = tab.icon;
+ const isActive = activeSubTab === tab.id;
+ return (
+ <button
+ key={tab.id}
+ onClick={() => navigate(tab.id)}
+ className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all shrink-0 focus:outline-none focus:ring-2 focus-visible:outline-focus-ring ${
+ isActive
+ ? 'bg-action-primary text-on-action-primary shadow-xs'
+ : 'text-graphite-600 dark:text-graphite-400 hover:bg-graphite-100 dark:hover:bg-graphite-800'
+ }`}
+ >
+ <Icon className="w-4 h-4" />
+ <span>{tab.label}</span>
+ {tab.badge !== null && tab.badge !== undefined && (
+ <span
+ className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+ isActive
+ ? 'bg-white/20 text-white'
+ : tab.badgeColor || 'bg-graphite-200 text-graphite-700 dark:bg-graphite-800 dark:text-graphite-300'
+ }`}
+ >
+ {tab.badge}
+ </span>
+ )}
+ </button>
+ );
+ })}
+ </div>
 
-      <LazyModuleErrorBoundary resetKey={activeSubTab} onRetry={()=>window.location.reload()}>
-        <Suspense fallback={<div className="mt-6 text-sm text-slate-500">Carregando área financeira...</div>}>
-          <div className="mt-6 min-w-0">
-        {activeSubTab === 'overview' && (
-          <FinanceOverviewView onSelectSubTab={(tab) => setActiveSubTab(tab)} />
-        )}
-        {activeSubTab === 'receivables' && (
-          <ReceivablesView
-            onOpenReceiptModal={onOpenReceiptModal}
-            onOpenRenegotiationModal={onOpenRenegotiationModal}
-          />
-        )}
-        {activeSubTab === 'payables' && (
-          <PayablesView onOpenPaymentModal={onOpenPaymentModal} />
-        )}
-        {activeSubTab === 'transactions' && (
-          <TransactionsView onOpenTransferModal={onOpenTransferModal} />
-        )}
-        {activeSubTab === 'cashflow' && <CashFlowView />}
-        {activeSubTab === 'delinquency' && <DelinquencyView />}
-        {activeSubTab === 'reconciliation' && <BankReconciliationView />}
-        {activeSubTab === 'cards' && <CreditCardStatementsView />}
-        {activeSubTab === 'periods' && <FinancialPeriodsView />}
-        {activeSubTab === 'dre' && <DREReportView />}
-        {activeSubTab === 'settings' && <FinancialMasterDataView />}
-          </div>
-        </Suspense>
-      </LazyModuleErrorBoundary>
-    </div>
-  );
+ <LazyModuleErrorBoundary resetKey={activeSubTab} onRetry={()=>window.location.reload()}>
+ <Suspense fallback={<div className="mt-6 text-sm text-graphite-500">Carregando área financeira...</div>}>
+ <div key={refreshVersion} className="mt-6 min-w-0">
+ {activeSubTab === 'overview' && (
+ <FinanceOverviewView onSelectSubTab={navigate} />
+ )}
+ {activeSubTab === 'receivables' && (
+ <ReceivablesView
+ onOpenReceiptModal={onOpenReceiptModal}
+ onOpenRenegotiationModal={onOpenRenegotiationModal}
+ />
+ )}
+ {activeSubTab === 'payables' && (
+ <PayablesView onOpenPaymentModal={onOpenPaymentModal} />
+ )}
+ {activeSubTab === 'transactions' && (
+ <TransactionsView onOpenTransferModal={onOpenTransferModal} />
+ )}
+ {activeSubTab === 'cashflow' && <CashFlowView />}
+ {activeSubTab === 'delinquency' && <DelinquencyView />}
+ {activeSubTab === 'reconciliation' && <BankReconciliationView />}
+ {activeSubTab === 'cards' && <CreditCardStatementsView />}
+ {activeSubTab === 'periods' && <FinancialPeriodsView />}
+ {activeSubTab === 'dre' && <DREReportView />}
+ {activeSubTab === 'settings' && <FinancialMasterDataView />}
+ </div>
+ </Suspense>
+ </LazyModuleErrorBoundary>
+ </div>
+ );
 };

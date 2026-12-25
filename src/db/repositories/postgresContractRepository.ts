@@ -7,6 +7,8 @@ function rowsOf(result: any): any[] {
   return Array.isArray(result?.rows) ? result.rows : [];
 }
 
+const AUTO_CONTRACT_NUMBER_PLACEHOLDER = /^CNT-\d{8}-[0-9A-F]{8}$/;
+
 export class PostgresContractRepository implements ITransactionContractRepository {
   constructor(private readonly tx: any) {}
 
@@ -32,6 +34,7 @@ export class PostgresContractRepository implements ITransactionContractRepositor
       templateId: row.template_id || undefined,
       generatedPdfUrl: row.generated_pdf_url || undefined,
       signedContractUrl: row.signed_contract_url || undefined,
+      hasSignedEvidence: row.has_signed_evidence,
       signatureRequired: Boolean(row.signature_required),
       notes: row.notes || undefined,
       isArchived: Boolean(row.is_archived),
@@ -68,9 +71,15 @@ export class PostgresContractRepository implements ITransactionContractRepositor
 
   async findAllByCompany(companyId: string): Promise<Contract[]> {
     const result = await this.tx.execute(sql`
-      SELECT * FROM contracts
-      WHERE company_id = ${companyId}
-      ORDER BY created_at DESC, id DESC
+      SELECT c.*, EXISTS (
+        SELECT 1 FROM contract_artifacts a
+        WHERE a.company_id = c.company_id AND a.contract_id = c.id
+          AND a.artifact_type = 'SIGNED_EVIDENCE'
+          AND a.is_current = true AND a.is_archived = false
+      ) AS has_signed_evidence
+      FROM contracts c
+      WHERE c.company_id = ${companyId}
+      ORDER BY c.created_at DESC, c.id DESC
     `);
     return rowsOf(result).map((row) => this.map(row));
   }
@@ -108,6 +117,56 @@ export class PostgresContractRepository implements ITransactionContractRepositor
     return row ? this.map(row) : null;
   }
 
+  async findBlockingByVehicle(companyId: string, vehicleId: string, excludeContractId?: string): Promise<Contract | null> {
+    const result = excludeContractId
+      ? await this.tx.execute(sql`
+          SELECT * FROM contracts
+          WHERE company_id = ${companyId}
+            AND vehicle_id = ${vehicleId}
+            AND status IN ('DRAFT','AWAITING_SIGNATURE','ACTIVE','SUSPENDED')
+            AND is_archived = false
+            AND id <> ${excludeContractId}
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        `)
+      : await this.tx.execute(sql`
+          SELECT * FROM contracts
+          WHERE company_id = ${companyId}
+            AND vehicle_id = ${vehicleId}
+            AND status IN ('DRAFT','AWAITING_SIGNATURE','ACTIVE','SUSPENDED')
+            AND is_archived = false
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        `);
+    const row = rowsOf(result)[0];
+    return row ? this.map(row) : null;
+  }
+
+  async findBlockingByDriver(companyId: string, driverId: string, excludeContractId?: string): Promise<Contract | null> {
+    const result = excludeContractId
+      ? await this.tx.execute(sql`
+          SELECT * FROM contracts
+          WHERE company_id = ${companyId}
+            AND driver_id = ${driverId}
+            AND status IN ('DRAFT','AWAITING_SIGNATURE','ACTIVE','SUSPENDED')
+            AND is_archived = false
+            AND id <> ${excludeContractId}
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        `)
+      : await this.tx.execute(sql`
+          SELECT * FROM contracts
+          WHERE company_id = ${companyId}
+            AND driver_id = ${driverId}
+            AND status IN ('DRAFT','AWAITING_SIGNATURE','ACTIVE','SUSPENDED')
+            AND is_archived = false
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        `);
+    const row = rowsOf(result)[0];
+    return row ? this.map(row) : null;
+  }
+
   async findActiveByDriver(companyId: string, driverId: string, excludeContractId?: string): Promise<Contract | null> {
     const result = excludeContractId
       ? await this.tx.execute(sql`
@@ -132,6 +191,19 @@ export class PostgresContractRepository implements ITransactionContractRepositor
   }
 
   async create(item: Contract): Promise<Contract> {
+    let contractNumber = item.contractNumber;
+    if (AUTO_CONTRACT_NUMBER_PLACEHOLDER.test(contractNumber)) {
+      await this.tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`contract-number:${item.companyId}`}))`);
+      const sequenceResult = await this.tx.execute(sql`
+        SELECT COALESCE(MAX((substring(contract_number from '^CNT-([0-9]+)$'))::bigint), 0)::bigint AS max_sequence
+        FROM contracts
+        WHERE company_id = ${item.companyId}
+          AND contract_number ~ '^CNT-[0-9]+$'
+      `);
+      const current = BigInt(String(rowsOf(sequenceResult)[0]?.max_sequence ?? 0));
+      contractNumber = `CNT-${(current + 1n).toString().padStart(6, '0')}`;
+    }
+
     await this.tx.execute(sql`
       INSERT INTO contracts (
         id, company_id, driver_id, vehicle_id, status,
@@ -142,7 +214,7 @@ export class PostgresContractRepository implements ITransactionContractRepositor
         notes, is_archived, created_at, updated_at
       ) VALUES (
         ${item.id}, ${item.companyId}, ${item.driverId}, ${item.vehicleId}, ${item.status},
-        ${item.contractNumber}, ${item.startDate}, ${item.endDate || null}, ${item.rentalAmount}, ${item.billingPeriodicity},
+        ${contractNumber}, ${item.startDate}, ${item.endDate || null}, ${item.rentalAmount}, ${item.billingPeriodicity},
         ${item.billingDueDayOfWeek ?? 1}, ${item.billingDueDayOfMonth ?? 1},
         ${item.securityDepositAmount}, ${item.securityDepositId || null}, ${item.franchiseKm}, ${item.excessKmRate},
         ${item.paymentMethodId || null}, ${item.templateId || null}, ${item.generatedPdfUrl || null}, ${item.signedContractUrl || null}, ${item.signatureRequired ?? true},
