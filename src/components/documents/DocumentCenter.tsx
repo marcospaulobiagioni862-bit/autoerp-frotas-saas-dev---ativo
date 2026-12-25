@@ -41,6 +41,13 @@ import { ModalContainer } from '../ui/ModalContainer';
 import { AttachmentList } from './AttachmentList';
 import { FileUpload } from './FileUpload';
 import { DocumentAlertSettingsForm } from './DocumentAlertSettingsForm';
+import { useDocumentAlertSettings } from '../../hooks/useDocumentAlertSettings';
+import { DEFAULT_CIVIL_TIMEZONE } from '../../shared/utils/civilDate';
+import {
+  DEFAULT_DOCUMENT_ALERT_SETTINGS,
+  documentExpirationState,
+  type DocumentAlertSettings,
+} from '../../shared/utils/documentAlertSettings';
 import { documentTypeLabel } from '../../shared/utils/documentTypeLabel';
 import { formatCurrencyBRL } from '../../shared/utils/currency';
 import {
@@ -72,6 +79,50 @@ const INTERNAL_ENTITY_TYPES = new Set([
   'VehicleDocumentIntake',
   'TrafficTicketDocumentIntake',
 ]);
+
+export type DocumentExpirationBucket = 'EXPIRED' | 'EXPIRING_SOON' | 'VALID';
+
+export function classifyDocumentExpirationStatus(
+  expirationDate?: string,
+  settings: DocumentAlertSettings = DEFAULT_DOCUMENT_ALERT_SETTINGS,
+  today = new Date(),
+  timeZone = DEFAULT_CIVIL_TIMEZONE,
+): DocumentExpirationBucket | null {
+  if (!expirationDate) return null;
+  const state = documentExpirationState(expirationDate, settings, today, timeZone);
+  if (!state) return null;
+  if (state.days < 0) return 'EXPIRED';
+  if (state.color === 'RED' || state.color === 'YELLOW') return 'EXPIRING_SOON';
+  return 'VALID';
+}
+
+export function summarizeAttachmentExpirations(
+  attachments: readonly FileAttachment[],
+  settings: DocumentAlertSettings = DEFAULT_DOCUMENT_ALERT_SETTINGS,
+  today = new Date(),
+  timeZone = DEFAULT_CIVIL_TIMEZONE,
+): {
+  expiredCount: number;
+  expiringSoonCount: number;
+  validCount: number;
+  statusById: Record<string, DocumentExpirationBucket>;
+} {
+  let expiredCount = 0;
+  let expiringSoonCount = 0;
+  let validCount = 0;
+  const statusById: Record<string, DocumentExpirationBucket> = {};
+
+  for (const att of attachments) {
+    const bucket = classifyDocumentExpirationStatus(att.expirationDate, settings, today, timeZone);
+    if (!bucket) continue;
+    statusById[att.id] = bucket;
+    if (bucket === 'EXPIRED') expiredCount += 1;
+    else if (bucket === 'EXPIRING_SOON') expiringSoonCount += 1;
+    else validCount += 1;
+  }
+
+  return { expiredCount, expiringSoonCount, validCount, statusById };
+}
 
 function isUserFile(item: FileAttachment): boolean {
   return (
@@ -121,6 +172,8 @@ export function DocumentCenter({
   const [documentTypeFilter, setDocumentTypeFilter] = useState('ALL');
   const [vehicleFilter, setVehicleFilter] = useState('ALL');
   const [driverFilter, setDriverFilter] = useState('ALL');
+  const [expirationFilter, setExpirationFilter] = useState<'ALL' | 'EXPIRED' | 'EXPIRING_SOON'>('ALL');
+  const { settings: alertSettings, timeZone: alertTimeZone } = useDocumentAlertSettings();
 
   // Pagination state (requirement: true pagination)
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -296,7 +349,7 @@ export function DocumentCenter({
   // Reset pagination on filter or perspective changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [perspective, selectedVehicleId, selectedDriverId, selectedContractId, activeFolderKey, searchTerm, documentTypeFilter, vehicleFilter, driverFilter]);
+  }, [perspective, selectedVehicleId, selectedDriverId, selectedContractId, activeFolderKey, searchTerm, documentTypeFilter, vehicleFilter, driverFilter, expirationFilter]);
 
   // Fetch new page on pagination change from server
   useEffect(() => {
@@ -394,6 +447,18 @@ export function DocumentCenter({
     return attachments.filter((att) => relations.driverByAttachment[att.id] === currentContract.driverId);
   }, [attachments, relations.driverByAttachment, currentContract?.driverId]);
 
+  const perspectivePoolForSummary = useMemo(() => {
+    if (perspective === 'VEHICLE') return currentVehicleAttachments;
+    if (perspective === 'DRIVER') return currentDriverAttachments;
+    if (perspective === 'CONTRACT') return currentContractAttachments;
+    return attachments;
+  }, [perspective, attachments, currentVehicleAttachments, currentDriverAttachments, currentContractAttachments]);
+
+  const expirationSummary = useMemo(
+    () => summarizeAttachmentExpirations(perspectivePoolForSummary, alertSettings, undefined, alertTimeZone),
+    [perspectivePoolForSummary, alertSettings, alertTimeZone]
+  );
+
   // Filter items according to active perspective
   const perspectiveFilteredAttachments = useMemo(() => {
     let pool: FileAttachment[] = [];
@@ -432,8 +497,10 @@ export function DocumentCenter({
       const matchesType = documentTypeFilter === 'ALL' || item.documentType === documentTypeFilter;
       const matchesVehicle = vehicleFilter === 'ALL' || relations.vehicleByAttachment[item.id] === vehicleFilter;
       const matchesDriver = driverFilter === 'ALL' || relations.driverByAttachment[item.id] === driverFilter;
+      const matchesExpiration =
+        expirationFilter === 'ALL' || expirationSummary.statusById[item.id] === expirationFilter;
 
-      return matchesSearch && matchesType && matchesVehicle && matchesDriver;
+      return matchesSearch && matchesType && matchesVehicle && matchesDriver && matchesExpiration;
     });
   }, [
     perspective,
@@ -447,6 +514,8 @@ export function DocumentCenter({
     documentTypeFilter,
     vehicleFilter,
     driverFilter,
+    expirationFilter,
+    expirationSummary,
     relations,
     vehicles,
     drivers,
@@ -931,12 +1000,65 @@ export function DocumentCenter({
             </div>
           )}
 
-          {searchTerm && (
-            <Button size="sm" variant="outline" onClick={() => setSearchTerm('')}>
+          {(searchTerm || expirationFilter !== 'ALL') && (
+            <Button size="sm" variant="outline" onClick={() => { setSearchTerm(''); setExpirationFilter('ALL'); }}>
               <X className="w-3.5 h-3.5 mr-1" /> Limpar
             </Button>
           )}
         </div>
+
+        {(expirationSummary.expiredCount > 0 || expirationSummary.expiringSoonCount > 0) && (
+          <div
+            id="document-expiration-summary"
+            className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-graphite-200 dark:border-graphite-800 text-xs"
+          >
+            <div className="flex items-center gap-2 text-graphite-600 dark:text-graphite-300">
+              <AlertTriangle className="w-4 h-4 text-warning-icon shrink-0" />
+              <span>Alertas de vencimento (CRLV, CNH, apólice):</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setExpirationFilter('ALL')}
+                className={`px-2.5 py-1 rounded-full font-medium border transition-colors ${
+                  expirationFilter === 'ALL'
+                    ? 'bg-graphite-900 text-white dark:bg-white dark:text-graphite-900 border-transparent'
+                    : 'bg-white dark:bg-graphite-800 text-graphite-600 dark:text-graphite-300 border-graphite-200 dark:border-graphite-700'
+                }`}
+              >
+                Todos
+              </button>
+              {expirationSummary.expiredCount > 0 && (
+                <button
+                  type="button"
+                  id="filter-expired-documents"
+                  onClick={() => setExpirationFilter(expirationFilter === 'EXPIRED' ? 'ALL' : 'EXPIRED')}
+                  className={`px-2.5 py-1 rounded-full font-semibold border transition-colors ${
+                    expirationFilter === 'EXPIRED'
+                      ? 'bg-error-bg text-error-text border-error-border ring-1 ring-error-border'
+                      : 'bg-error-bg/70 text-error-text border-error-border/60'
+                  }`}
+                >
+                  Vencido(s): {expirationSummary.expiredCount}
+                </button>
+              )}
+              {expirationSummary.expiringSoonCount > 0 && (
+                <button
+                  type="button"
+                  id="filter-expiring-soon-documents"
+                  onClick={() => setExpirationFilter(expirationFilter === 'EXPIRING_SOON' ? 'ALL' : 'EXPIRING_SOON')}
+                  className={`px-2.5 py-1 rounded-full font-semibold border transition-colors ${
+                    expirationFilter === 'EXPIRING_SOON'
+                      ? 'bg-warning-bg text-warning-text border-warning-border ring-1 ring-warning-border'
+                      : 'bg-warning-bg/70 text-warning-text border-warning-border/60'
+                  }`}
+                >
+                  A vencer: {expirationSummary.expiringSoonCount}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* 4. Document Files List with True Pagination */}
