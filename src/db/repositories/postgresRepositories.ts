@@ -8,6 +8,7 @@ import {
 import { userCompanyMemberships } from '../authSchema';
 import { eq, and, sql, lt, desc, isNull } from 'drizzle-orm';
 import { AuditLog, SecurityDeposit, SecurityDepositMovement, Vehicle, KmRecord, VehicleOwnershipHistory } from '../../types/entities';
+import { hasColumn, loadUserPermissionGrants, readUserIsAdminFlag } from '../../server/userPermissionGrants';
 
 // Basic wrapper around Drizzle ORM to satisfy IBaseRepository requirements
 export class PostgresBaseRepository<T extends { id: string; companyId?: string }> {
@@ -371,43 +372,81 @@ export class PostgresUserRepository extends PostgresBaseRepository<any> {
     try {
       const regRes: any = await this.tx.execute(sql`SELECT to_regclass('user_company_memberships') AS reg`);
       if (regRes.rows?.[0]?.reg || regRes[0]?.reg) {
+        const hasIsAdmin = await hasColumn(this.tx, 'users', 'is_admin');
         const memberRows = await this.tx
-      .select({
-        id: users.id,
-        name: users.name,
-        email: users.email,
-        companyId: userCompanyMemberships.companyId,
-        role: userCompanyMemberships.role,
-        permissions: userCompanyMemberships.permissions,
-        active: userCompanyMemberships.active,
-        userActive: users.active,
-        createdAt: userCompanyMemberships.createdAt,
-        updatedAt: userCompanyMemberships.updatedAt,
-      })
-      .from(userCompanyMemberships)
-      .innerJoin(users, eq(users.id, userCompanyMemberships.userId))
-      .where(
-        and(
-          eq(userCompanyMemberships.companyId, this.companyId),
-          eq(userCompanyMemberships.userId, id)
-        )
-      )
-      .limit(1);
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            companyId: userCompanyMemberships.companyId,
+            role: userCompanyMemberships.role,
+            permissions: userCompanyMemberships.permissions,
+            active: userCompanyMemberships.active,
+            userActive: users.active,
+            ...(hasIsAdmin ? { isAdmin: users.isAdmin } : {}),
+            createdAt: userCompanyMemberships.createdAt,
+            updatedAt: userCompanyMemberships.updatedAt,
+          })
+          .from(userCompanyMemberships)
+          .innerJoin(users, eq(users.id, userCompanyMemberships.userId))
+          .where(
+            and(
+              eq(userCompanyMemberships.companyId, this.companyId),
+              eq(userCompanyMemberships.userId, id)
+            )
+          )
+          .limit(1);
 
-    if (memberRows.length > 0) {
-      const m = memberRows[0];
-      return {
-        ...m,
-        active: Boolean(m.active && m.userActive),
-        permissions: Array.isArray(m.permissions) ? [...m.permissions] : [],
-      };
-    }
+        if (memberRows.length > 0) {
+          const m = memberRows[0];
+          const permissions = await loadUserPermissionGrants(
+            this.tx,
+            this.companyId,
+            m.id,
+            Array.isArray(m.permissions) ? m.permissions : []
+          );
+          return {
+            ...m,
+            isAdmin: Boolean((m as any).isAdmin),
+            active: Boolean(m.active && m.userActive),
+            permissions,
+          };
+        }
       }
     } catch {
       // Ignora erro e usa fallback
     }
 
-    return await super.findById(id);
+    const legacyRows = await this.tx
+      .select({
+        id: users.id,
+        companyId: users.companyId,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+        active: users.active,
+        permissions: users.permissions,
+        createdAt: users.createdAt,
+        updatedAt: users.updatedAt,
+      })
+      .from(users)
+      .where(and(eq(users.companyId, this.companyId), eq(users.id, id)))
+      .limit(1);
+
+    const legacy = legacyRows[0];
+    if (!legacy) return null;
+    const isAdmin = await readUserIsAdminFlag(this.tx, legacy.id);
+    const permissions = await loadUserPermissionGrants(
+      this.tx,
+      this.companyId,
+      legacy.id,
+      Array.isArray(legacy.permissions) ? legacy.permissions : []
+    );
+    return {
+      ...legacy,
+      isAdmin,
+      permissions,
+    };
   }
 }
 

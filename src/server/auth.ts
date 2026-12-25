@@ -5,6 +5,7 @@ export interface AuthenticatedPrincipal {
   companyId: string;
   name: string;
   role: string;
+  isAdmin?: boolean;
   permissions: string[];
   authTime?: number;
   sessionExp?: number;
@@ -16,6 +17,7 @@ export interface AuthenticatedUserRecord {
   name: string;
   role: string;
   active: boolean;
+  isAdmin?: boolean;
   permissions?: string[] | null;
 }
 
@@ -126,6 +128,7 @@ export async function authenticateTokenPrincipal(
     companyId: user.companyId,
     name: user.name,
     role: user.role,
+    isAdmin: user.isAdmin === true,
     permissions: Array.isArray(user.permissions) ? [...user.permissions] : [],
     authTime,
     sessionExp,

@@ -94,6 +94,7 @@ export async function authenticatePasswordLogin(
     companyId: user.companyId,
     name: user.name,
     role: user.role,
+    isAdmin: user.isAdmin === true,
     permissions: Array.isArray(user.permissions) ? [...user.permissions] : [],
   };
 }

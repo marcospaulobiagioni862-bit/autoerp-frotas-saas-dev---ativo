@@ -13,7 +13,7 @@ import { PERMISSIONS_CATALOG, VALID_PERMISSION_KEYS } from './permissionsCatalog
 class AdminUserValidationError extends Error {}
 
 function requirePrincipal(req: Request, res: Response, permission = 'admin.users.write'): AuthenticatedPrincipal | null {
-  return requirePermission(req, res, permission, ['ADMIN', 'MANAGE_USERS']);
+  return requirePermission(req, res, permission);
 }
 
 function actorFrom(item: AuthenticatedPrincipal, req?: Request): AdminUserActor {
@@ -27,6 +27,7 @@ function actorFrom(item: AuthenticatedPrincipal, req?: Request): AdminUserActor 
     userId: item.userId,
     name: item.name,
     role: item.role,
+    isAdmin: item.isAdmin === true,
     permissions: Array.isArray(item.permissions) ? item.permissions : [],
     ipAddress: rawIp ? String(rawIp) : undefined,
   };
@@ -78,7 +79,7 @@ function sendError(res: Response, error: unknown): void {
 
 export function registerAdminUserRoutes(app: Express): void {
   app.get('/api/admin/users', async (req, res) => {
-    const p = requirePrincipal(req, res);
+    const p = requirePrincipal(req, res, 'admin.users.read');
     if (!p) return;
     try {
       res.json({ items: await AdminUserAuthority.list(actorFrom(p)) });
@@ -88,7 +89,7 @@ export function registerAdminUserRoutes(app: Express): void {
   });
 
   app.get('/api/admin/access-logs', async (req, res) => {
-    const p = requirePrincipal(req, res);
+    const p = requirePrincipal(req, res, 'admin.users.read');
     if (!p) return;
     try {
       const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
@@ -129,6 +130,7 @@ export function registerAdminUserRoutes(app: Express): void {
       res.json({
         userId: target.id,
         role: target.role,
+        isAdmin: Boolean(target.isAdmin),
         permissions: target.permissions ?? [],
       });
     } catch (error) {

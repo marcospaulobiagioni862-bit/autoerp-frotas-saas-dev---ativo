@@ -8,12 +8,15 @@ import { getDefaultPermissionsForRole } from './rolePresets';
 import { hashPassword } from './password';
 import { recordCredentialAuditEvent } from './credentialAudit';
 import { listCompanyAuthAccessLogs, type AuthAccessLogItem } from './authAccessAudit';
+import { hasAnyPermission, isAdminSubject } from './permissionEnforcement';
+import { hasColumn as hasDbColumn, loadUserPermissionGrants, syncUserPermissionGrants } from './userPermissionGrants';
 
 export interface AdminUserActor {
   companyId: string;
   userId: string;
   name: string;
   role: string;
+  isAdmin?: boolean;
   permissions?: string[];
   ipAddress?: string;
 }
@@ -24,6 +27,7 @@ export interface AdminUserRecord {
   email: string;
   role: string;
   active: boolean;
+  isAdmin?: boolean;
   permissions: string[];
   lastLoginAt?: string | null;
   createdAt: string;
@@ -49,21 +53,33 @@ export class AdminUserConflictError extends Error {
   }
 }
 
-function assertCanManageUsers(actor: AdminUserActor): void {
-  const role = String(actor.role || '').toUpperCase();
-  const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-  if (role === 'ADMIN' || permissions.includes('*') || permissions.includes('MANAGE_USERS')) {
+function assertCanManageUsers(actor: AdminUserActor, mode: 'read' | 'write' = 'write'): void {
+  const required = mode === 'read' ? ['admin.users.read', 'admin.users.write'] : ['admin.users.write'];
+  if (hasAnyPermission(actor, required)) {
     return;
   }
   throw new AdminUserForbiddenError('Acesso negado: administração de usuários requer ADMIN ou permissão MANAGE_USERS');
 }
 
 function assertCanGrantPrivilege(actor: AdminUserActor): void {
-  const role = String(actor.role || '').toUpperCase();
-  const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-  if (String(actor.role || '').toUpperCase() !== 'ADMIN' && !permissions.includes('*')) {
+  if (!isAdminSubject(actor)) {
     throw new AdminUserForbiddenError('Acesso negado: concessão de privilégios requer perfil de administrador');
   }
+}
+
+function safeUserColumns(hasIsAdmin: boolean) {
+  return {
+    id: users.id,
+    companyId: users.companyId,
+    name: users.name,
+    email: users.email,
+    role: users.role,
+    active: users.active,
+    permissions: users.permissions,
+    ...(hasIsAdmin ? { isAdmin: users.isAdmin } : {}),
+    createdAt: users.createdAt,
+    updatedAt: users.updatedAt,
+  };
 }
 
 function sanitizeUser(row: any): AdminUserRecord {
@@ -73,6 +89,7 @@ function sanitizeUser(row: any): AdminUserRecord {
     email: row.email,
     role: row.role,
     active: Boolean(row.active),
+    isAdmin: Boolean(row.isAdmin),
     permissions: Array.isArray(row.permissions) ? [...row.permissions] : [],
     lastLoginAt: row.lastLoginAt ? String(row.lastLoginAt) : null,
     createdAt: row.createdAt,
@@ -132,11 +149,12 @@ async function hasColumn(tx: any, table: string, col: string): Promise<boolean> 
 
 export class AdminUserAuthority {
   static async list(actor: AdminUserActor): Promise<AdminUserRecord[]> {
-    assertCanManageUsers(actor);
+    assertCanManageUsers(actor, 'read');
     return await UnitOfWork.run(actor.companyId, async (txContext: any) => {
       const tx = txContext.getRawTransaction();
       const hasTable = await hasMembershipsTable(tx);
-      const hasLastLogin = await hasColumn(tx, 'users', 'last_login_at');
+      const hasLastLogin = await hasDbColumn(tx, 'users', 'last_login_at');
+      const hasIsAdmin = await hasDbColumn(tx, 'users', 'is_admin');
       if (hasTable) {
         const rows = await tx
           .select({
@@ -146,6 +164,7 @@ export class AdminUserAuthority {
             role: userCompanyMemberships.role,
             active: userCompanyMemberships.active,
             permissions: userCompanyMemberships.permissions,
+            ...(hasIsAdmin ? { isAdmin: users.isAdmin } : {}),
             ...(hasLastLogin ? { lastLoginAt: users.lastLoginAt } : {}),
             createdAt: userCompanyMemberships.createdAt,
             updatedAt: userCompanyMemberships.updatedAt,
@@ -155,7 +174,13 @@ export class AdminUserAuthority {
           .where(eq(userCompanyMemberships.companyId, actor.companyId));
 
         if (rows.length > 0) {
-          return rows.map(sanitizeUser).sort((a: AdminUserRecord, b: AdminUserRecord) =>
+          const hydrated = await Promise.all(
+            rows.map(async (row: any) => ({
+              ...row,
+              permissions: await loadUserPermissionGrants(tx, actor.companyId, row.id, row.permissions),
+            }))
+          );
+          return hydrated.map(sanitizeUser).sort((a: AdminUserRecord, b: AdminUserRecord) =>
             a.name.localeCompare(b.name, 'pt-BR') || a.id.localeCompare(b.id)
           );
         }
@@ -169,6 +194,7 @@ export class AdminUserAuthority {
           role: users.role,
           active: users.active,
           permissions: users.permissions,
+          ...(hasIsAdmin ? { isAdmin: users.isAdmin } : {}),
           ...(hasLastLogin ? { lastLoginAt: users.lastLoginAt } : {}),
           createdAt: users.createdAt,
           updatedAt: users.updatedAt,
@@ -176,14 +202,20 @@ export class AdminUserAuthority {
         .from(users)
         .where(eq(users.companyId, actor.companyId));
 
-      return fallbackRows.map(sanitizeUser).sort((a: AdminUserRecord, b: AdminUserRecord) =>
+      const hydratedFallback = await Promise.all(
+        fallbackRows.map(async (row: any) => ({
+          ...row,
+          permissions: await loadUserPermissionGrants(tx, actor.companyId, row.id, row.permissions),
+        }))
+      );
+      return hydratedFallback.map(sanitizeUser).sort((a: AdminUserRecord, b: AdminUserRecord) =>
         a.name.localeCompare(b.name, 'pt-BR') || a.id.localeCompare(b.id)
       );
     });
   }
 
   static async listAccessLogs(actor: AdminUserActor, limit = 50): Promise<AuthAccessLogItem[]> {
-    assertCanManageUsers(actor);
+    assertCanManageUsers(actor, 'read');
     return await listCompanyAuthAccessLogs(actor.companyId, limit);
   }
 
@@ -233,8 +265,9 @@ export class AdminUserAuthority {
       }
 
       if (!target) {
+        const hasIsAdmin = await hasDbColumn(tx, 'users', 'is_admin');
         const legacyRows = await tx
-          .select()
+          .select(safeUserColumns(hasIsAdmin))
           .from(users)
           .where(and(eq(users.companyId, actor.companyId), eq(users.id, targetUserId)))
           .for('update')
@@ -365,8 +398,20 @@ export class AdminUserAuthority {
       }
 
       if (!target) {
+        const hasIsAdmin = await hasDbColumn(tx, 'users', 'is_admin');
         const legacyRows = await tx
-          .select()
+          .select({
+            id: users.id,
+            companyId: users.companyId,
+            name: users.name,
+            email: users.email,
+            role: users.role,
+            active: users.active,
+            permissions: users.permissions,
+            ...(hasIsAdmin ? { isAdmin: users.isAdmin } : {}),
+            createdAt: users.createdAt,
+            updatedAt: users.updatedAt,
+          })
           .from(users)
           .where(and(eq(users.companyId, actor.companyId), eq(users.id, targetUserId)))
           .for('update')
@@ -442,6 +487,8 @@ export class AdminUserAuthority {
         })
         .where(and(eq(users.companyId, actor.companyId), eq(users.id, target.id)));
 
+      await syncUserPermissionGrants(tx, actor.companyId, target.id, cleanPermissions, actor.userId);
+
       await txContext.getAuditLogRepo().create({
         id: randomUUID(),
         companyId: actor.companyId,
@@ -498,9 +545,7 @@ export class AdminUserAuthority {
     }
 
     // Operadores sem perfil ADMIN só podem criar usuários até o teto do preset do papel correspondente
-    const actorRole = String(actor.role || '').toUpperCase();
-    const actorPermissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-    const isFullAdmin = actorRole === 'ADMIN' || actorPermissions.includes('*');
+    const isFullAdmin = isAdminSubject(actor);
     if (!isFullAdmin) {
       const allowedPreset = getDefaultPermissionsForRole(roleClean);
       const hasExcessivePermission = assignedPermissions.some((p) => !allowedPreset.includes(p));
@@ -517,8 +562,9 @@ export class AdminUserAuthority {
       const cleanEmail = input.email.trim().toLowerCase();
 
       // 1. Localiza ou cria a identidade do usuário em users
+      const hasIsAdmin = await hasDbColumn(tx, 'users', 'is_admin');
       const existingUserRows = await tx
-        .select()
+        .select(safeUserColumns(hasIsAdmin))
         .from(users)
         .where(sql`lower(${users.email}) = ${cleanEmail}`)
         .limit(1);
@@ -526,21 +572,34 @@ export class AdminUserAuthority {
       let userRecord: any = existingUserRows[0];
       if (!userRecord) {
         const userId = input.id || randomUUID();
-        const inserted = await tx
-          .insert(users)
-          .values({
-            id: userId,
-            companyId: actor.companyId,
-            name: input.name.trim(),
-            email: cleanEmail,
-            role: roleClean,
-            active: true,
-            permissions: assignedPermissions,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .returning();
-        userRecord = inserted[0];
+        if (hasIsAdmin) {
+          const inserted = await tx
+            .insert(users)
+            .values({
+              id: userId,
+              companyId: actor.companyId,
+              name: input.name.trim(),
+              email: cleanEmail,
+              role: roleClean,
+              active: true,
+              isAdmin: roleClean === 'ADMIN',
+              permissions: assignedPermissions,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning(safeUserColumns(true));
+          userRecord = inserted[0];
+        } else {
+          const permsSql = assignedPermissions.length > 0
+            ? sql`ARRAY[${sql.join(assignedPermissions.map((p) => sql`${p}`), sql`, `)}]::text[]`
+            : sql`ARRAY[]::text[]`;
+          const insertedRes: any = await tx.execute(sql`
+            INSERT INTO users (id, company_id, name, email, role, active, permissions, created_at, updated_at)
+            VALUES (${userId}, ${actor.companyId}, ${input.name.trim()}, ${cleanEmail}, ${roleClean}, true, ${permsSql}, ${now}, ${now})
+            RETURNING id, company_id AS "companyId", name, email, role, active, permissions, created_at AS "createdAt", updated_at AS "updatedAt"
+          `);
+          userRecord = insertedRes?.rows?.[0] || insertedRes?.[0];
+        }
       } else if (input.name && input.name.trim()) {
         await tx
           .update(users)
@@ -572,6 +631,8 @@ export class AdminUserAuthority {
             },
           });
       }
+
+      await syncUserPermissionGrants(tx, actor.companyId, userRecord.id, assignedPermissions, actor.userId);
 
       // 3. Insere credencial inicial se senha foi informada e o usuario ainda nao tem credencial
       if (passwordHash) {
@@ -644,8 +705,9 @@ export class AdminUserAuthority {
       const now = new Date().toISOString();
 
       // 1. Buscar usuario
+      const hasIsAdmin = await hasDbColumn(tx, 'users', 'is_admin');
       const [existing] = await tx
-        .select()
+        .select(safeUserColumns(hasIsAdmin))
         .from(users)
         .where(eq(users.id, targetUserId))
         .limit(1);
@@ -750,6 +812,9 @@ export class AdminUserAuthority {
               updatedAt: now,
             },
           });
+      }
+      if (newPermissions) {
+        await syncUserPermissionGrants(tx, actor.companyId, targetUserId, newPermissions, actor.userId);
       }
 
       // 7. Atualizar credencial se senha informada

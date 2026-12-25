@@ -768,6 +768,9 @@ jobs:
       - name: Mutation route authorization fail-closed (PH-084)
         run: npm run test:mutation-auth
 
+      - name: Granular permission grants, isAdmin and seed hardening (AUTOERP-31)
+        run: npm run test:permission-grants
+
       - name: Contract template server-side enforcement (PH-092)
         run: npm run test:contract-template-server-validation
 

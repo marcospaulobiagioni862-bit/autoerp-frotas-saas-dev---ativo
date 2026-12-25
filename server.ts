@@ -3,7 +3,6 @@ import { registerFinanceRoutes } from './src/server/financeRoutes';
 import { FinanceMasterDataAuthority } from './src/server/financeMasterDataAuthority';
 import { UnitOfWork } from './src/db/uow';
 import { AuditAction } from './src/types/enums';
-import { hasDriverHealthPermission } from './src/shared/security/driverHealthAuthorization';
 import { registerVehicleRoutes } from './src/server/vehicleRoutes';
 import { registerPublicContractRoutes } from './src/server/contractRoutes';
 import { registerPublicDriverFormRoutes } from './src/server/driverFormTokenRoutes';
@@ -37,6 +36,12 @@ import {
   AuthenticatedPrincipal,
   JwtAuthenticationConfig,
 } from './src/server/auth';
+import {
+  hasColumn as hasDbColumn,
+  loadUserPermissionGrants,
+  readUserIsAdminFlag,
+} from './src/server/userPermissionGrants';
+import { requirePermission } from './src/server/permissionEnforcement';
 import {
   assertBootstrapRuntimeConfiguration,
   BootstrapInputError,
@@ -372,12 +377,14 @@ async function startServer() {
 
       // 1. Identidade única do usuário em users (sem filtrar active no WHERE
       // para distinguir INACTIVE_USER na auditoria mantendo resposta HTTP 401 genérica)
+      const isAdminCol = await hasDbColumn(db, 'users', 'is_admin');
       const userRows = await db
         .select({
           id: users.id,
           name: users.name,
           email: users.email,
           active: users.active,
+          ...(isAdminCol ? { isAdmin: users.isAdmin } : {}),
           legacyCompanyId: users.companyId,
           legacyRole: users.role,
           legacyPermissions: users.permissions,
@@ -447,12 +454,19 @@ async function startServer() {
           throw new InvalidLoginError();
         }
 
+        const resolvedPermissions = await loadUserPermissionGrants(
+          db,
+          resolvedCompany.id,
+          user.id,
+          Array.isArray(targetPermissions) ? targetPermissions : []
+        );
         principal = {
           userId: user.id,
           companyId: resolvedCompany.id,
           name: user.name,
           role: targetRole,
-          permissions: Array.isArray(targetPermissions) ? [...targetPermissions] : [],
+          isAdmin: Boolean((user as any).isAdmin),
+          permissions: resolvedPermissions,
         };
       } else {
         // Consulta todas as empresas ativas às quais o usuário está vinculado
@@ -511,12 +525,19 @@ async function startServer() {
         }
 
         const targetMembership = activeMemberships[0];
+        const resolvedPermissions = await loadUserPermissionGrants(
+          db,
+          targetMembership.companyId,
+          user.id,
+          Array.isArray(targetMembership.permissions) ? targetMembership.permissions : []
+        );
         principal = {
           userId: user.id,
           companyId: targetMembership.companyId,
           name: user.name,
           role: targetMembership.role,
-          permissions: Array.isArray(targetMembership.permissions) ? [...targetMembership.permissions] : [],
+          isAdmin: Boolean((user as any).isAdmin),
+          permissions: resolvedPermissions,
         };
       }
 
@@ -641,11 +662,13 @@ async function startServer() {
 
       const findCurrentUser = async (userId: string, verifiedCompanyId: string) => {
         const hasTable = await hasMembershipsTable();
+        const hasIsAdmin = await hasDbColumn(db, 'users', 'is_admin');
         const rows = hasTable ? await db
           .select({
             id: users.id,
             name: users.name,
             userActive: users.active,
+            ...(hasIsAdmin ? { isAdmin: users.isAdmin } : {}),
             role: userCompanyMemberships.role,
             membershipActive: userCompanyMemberships.active,
             permissions: userCompanyMemberships.permissions,
@@ -663,13 +686,23 @@ async function startServer() {
 
         if (rows.length > 0) {
           const row = rows[0];
+          const isAdmin = hasIsAdmin
+            ? Boolean((row as any).isAdmin)
+            : await readUserIsAdminFlag(db, row.id);
+          const permissions = await loadUserPermissionGrants(
+            db,
+            row.companyId,
+            row.id,
+            Array.isArray(row.permissions) ? row.permissions : []
+          );
           return {
             id: row.id,
             companyId: row.companyId,
             name: row.name,
             role: row.role,
+            isAdmin,
             active: Boolean(row.userActive && row.membershipActive),
-            permissions: Array.isArray(row.permissions) ? [...row.permissions] : [],
+            permissions,
           };
         }
 
@@ -738,11 +771,10 @@ async function startServer() {
 
 
   // SECURITY-2H1-v2: driver health/emergency data is server-authoritative.
+  const DRIVER_HEALTH_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER'] as const;
   app.get('/api/drivers/:id/health', async (req: Request, res: Response) => {
-    const principal=req.principal;
-    if(!principal){res.status(401).json({error:'Unauthorized: Authentication required'});return;}
-    const context={userId:principal.userId,role:principal.role,active:true,companyId:principal.companyId,permissions:principal.permissions};
-    if(!hasDriverHealthPermission('VIEW_DRIVER_HEALTH',context)){res.status(403).json({error:'Forbidden'});return;}
+    const principal = requirePermission(req, res, 'drivers.health.read', DRIVER_HEALTH_ROLES);
+    if (!principal) return;
     const driverId=typeof req.params.id==='string'?req.params.id.trim():'';
     if(!driverId){res.status(400).json({error:'Invalid driver health request'});return;}
     try {
@@ -762,10 +794,8 @@ async function startServer() {
   });
 
   app.put('/api/drivers/:id/health', async (req: Request, res: Response) => {
-    const principal=req.principal;
-    if(!principal){res.status(401).json({error:'Unauthorized: Authentication required'});return;}
-    const context={userId:principal.userId,role:principal.role,active:true,companyId:principal.companyId,permissions:principal.permissions};
-    if(!hasDriverHealthPermission('EDIT_DRIVER_HEALTH',context)){res.status(403).json({error:'Forbidden'});return;}
+    const principal = requirePermission(req, res, 'drivers.health.write', DRIVER_HEALTH_ROLES);
+    if (!principal) return;
     const driverId=typeof req.params.id==='string'?req.params.id.trim():'';
     const raw=req.body?.health;
     if(!driverId||!raw||typeof raw!=='object'||Array.isArray(raw)){res.status(400).json({error:'Invalid driver health request'});return;}
