@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import ts from 'typescript';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import * as schema from '../../db/schema';
 
 const require = createRequire(import.meta.url);
 const Module = require('node:module');
@@ -26,14 +29,16 @@ let mockKm: any[] = [];
 let mockOwnershipHistory: any[] = [];
 let rawExecuteResults: Record<string, any> = {};
 
+let activeRawTxOverride: any = null;
+
 const mockContext: any = {
-  getRawTransaction: () => ({
+  getRawTransaction: () => activeRawTxOverride ?? ({
     execute: async (query: any) => {
       const sqlStr = typeof query === 'string' ? query : JSON.stringify(query);
       if (sqlStr.includes('account_receivables')) {
         return { rows: [{ total: '1500.50' }] };
       }
-      if (sqlStr.includes('account_payables')) {
+      if (sqlStr.includes('account_payables') && sqlStr.includes('SUM(')) {
         return { rows: [{ total: '450.25' }] };
       }
       if (sqlStr.includes('FROM contracts')) {
@@ -53,6 +58,7 @@ const mockContext: any = {
     select: () => ({
       from: () => ({
         where: () => ({
+          limit: async () => [],
           orderBy: () => ({
             limit: async () => [
               {
@@ -263,7 +269,7 @@ mockOwnershipHistory = [
 ];
 
 // Test execution
-const summary = await getVehicleDetailsSummary('company-test', 'vehicle-1');
+const summary = await getVehicleDetailsSummary('company-test', 'vehicle-1', { now: new Date('2026-12-25T15:00:00Z') });
 
 // 1. Vehicle assertions
 assert.equal(summary.vehicle.id, 'vehicle-1');
@@ -318,5 +324,181 @@ await assert.rejects(
   async () => getVehicleDetailsSummary('company-test', 'unknown-vehicle'),
   VehicleDetailsNotFoundError
 );
+
+// 10. Real PGlite SQL integration for isTaxDueSoonOrOverdue + civil timezone boundary (PH-078)
+const pglite = new PGlite();
+const taxCalendarSql = readFileSync(path.resolve('drizzle/0093_vehicle_tax_calendar.sql'), 'utf8');
+await pglite.exec(taxCalendarSql);
+await pglite.exec(`
+  CREATE TABLE IF NOT EXISTS tenant_operational_configs (
+    company_id text PRIMARY KEY,
+    timezone text NOT NULL DEFAULT 'America/Sao_Paulo',
+    currency text NOT NULL DEFAULT 'BRL',
+    max_vehicles_limit integer NOT NULL DEFAULT 500,
+    max_drivers_limit integer NOT NULL DEFAULT 1000,
+    document_red_days integer NOT NULL DEFAULT 7,
+    document_yellow_days integer NOT NULL DEFAULT 15,
+    logo_url text,
+    updated_at timestamp NOT NULL DEFAULT now(),
+    updated_by text NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS contracts (
+    id text PRIMARY KEY,
+    company_id text NOT NULL,
+    contract_number text,
+    driver_id text NOT NULL,
+    vehicle_id text NOT NULL,
+    start_date text,
+    end_date text,
+    status text NOT NULL,
+    rental_amount numeric NOT NULL DEFAULT 0,
+    billing_periodicity text,
+    billing_due_day_of_week integer,
+    billing_due_day_of_month integer,
+    security_deposit_amount numeric NOT NULL DEFAULT 0,
+    security_deposit_id text,
+    franchise_km integer,
+    excess_km_rate numeric,
+    payment_method_id text,
+    template_id text,
+    generated_pdf_url text,
+    signed_contract_url text,
+    signature_required boolean NOT NULL DEFAULT false,
+    notes text,
+    is_archived boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS contract_artifacts (
+    id text PRIMARY KEY,
+    company_id text NOT NULL,
+    contract_id text NOT NULL,
+    artifact_type text NOT NULL,
+    is_current boolean NOT NULL DEFAULT true,
+    is_archived boolean NOT NULL DEFAULT false
+  );
+  CREATE TABLE IF NOT EXISTS account_receivables (
+    id text PRIMARY KEY,
+    company_id text NOT NULL,
+    vehicle_id text,
+    status text NOT NULL,
+    paid_amount numeric NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS account_payables (
+    id text PRIMARY KEY,
+    company_id text NOT NULL,
+    origin_type text NOT NULL,
+    origin_id text NOT NULL,
+    vehicle_id text,
+    due_date timestamp NOT NULL,
+    status text NOT NULL,
+    paid_amount numeric NOT NULL DEFAULT 0,
+    balance_amount numeric NOT NULL DEFAULT 0,
+    cancelled_at timestamp
+  );
+  CREATE TABLE IF NOT EXISTS vehicle_inspections (
+    id text PRIMARY KEY,
+    company_id text NOT NULL,
+    vehicle_id text NOT NULL,
+    inspection_type text NOT NULL,
+    inspection_date text NOT NULL,
+    km integer NOT NULL,
+    result text NOT NULL,
+    inspector_name text,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE TABLE IF NOT EXISTS file_attachments (
+    id text PRIMARY KEY,
+    company_id text NOT NULL,
+    entity_type text NOT NULL,
+    entity_id text NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id text PRIMARY KEY,
+    company_id text NOT NULL,
+    entity_type text NOT NULL,
+    entity_id text NOT NULL,
+    action text NOT NULL,
+    changes text,
+    user_id text NOT NULL,
+    correlation_id text,
+    ip_address text,
+    timestamp timestamptz NOT NULL DEFAULT now()
+  );
+`);
+
+await pglite.query(
+  `INSERT INTO tenant_operational_configs (company_id, timezone, updated_by) VALUES ($1, $2, $3)`,
+  ['company-test', 'America/Sao_Paulo', 'tester']
+);
+
+const officialSp = JSON.parse(readFileSync(path.resolve('src/server/data/officialSpTaxCalendar.json'), 'utf8'));
+const schedule2027 = officialSp['2027'];
+await pglite.query(
+  `INSERT INTO vehicle_tax_calendar (id, company_id, uf, reference_year, plate_last_digit, tax_type, installment, due_date, created_by)
+   VALUES ($1, $2, 'SP', 2027, 9, 'IPVA_COTA_UNICA', 1, $3, 'tester'),
+          ($4, $2, 'SP', 2027, 9, 'LICENCIAMENTO', 1, $5, 'tester'),
+          ($6, $2, 'SP', 2027, 1, 'IPVA_COTA_UNICA', 1, '2027-01-31', 'tester')`,
+  [
+    'cal-2027-9-ipva',
+    'company-test',
+    schedule2027.ipva['9'].cotaUnica,
+    'cal-2027-9-lic',
+    schedule2027.licenciamento['9'],
+    'cal-2027-1-boundary',
+  ]
+);
+
+activeRawTxOverride = drizzle(pglite, { schema });
+try {
+  // 10a. Alert ON: IPVA 2027 (2027-01-21) within 30 days on 2027-01-05, CRLV still 2026, no payables generated
+  mockVehicle.registrationState = 'SP';
+  mockVehicle.plate = 'BRA2E19'; // final 9
+  mockVehicle.crlvExerciseYear = 2026;
+  let taxSummary = await getVehicleDetailsSummary('company-test', 'vehicle-1', { now: new Date('2027-01-05T15:00:00Z') });
+  assert.equal(taxSummary.complianceAlerts?.isTaxDueSoonOrOverdue, true, 'isTaxDueSoonOrOverdue must be TRUE when IPVA is due in 16 days and not paid');
+
+  // 10b. Alert OFF: IPVA payable generated and PAID; Licenciamento (2027-11-30) is > 30 days away in Feb
+  await pglite.query(
+    `INSERT INTO account_payables (id, company_id, origin_type, origin_id, vehicle_id, due_date, status, paid_amount, balance_amount)
+     VALUES ('ap-ipva-2027', 'company-test', 'TAX_IPVA', 'tax-ipva-vehicle-1-2027', 'vehicle-1', '2027-01-21T00:00:00.000Z', 'PAID', 1800, 0)`
+  );
+  taxSummary = await getVehicleDetailsSummary('company-test', 'vehicle-1', { now: new Date('2027-02-15T15:00:00Z') });
+  assert.equal(taxSummary.complianceAlerts?.isTaxDueSoonOrOverdue, false, 'isTaxDueSoonOrOverdue must turn OFF after IPVA is PAID while Licenciamento is > 30 days away');
+
+  // 10c. Alert ON: unpaid IPVA installment due within 30 days
+  await pglite.query(
+    `UPDATE account_payables SET status = 'PENDING', paid_amount = 0, balance_amount = 450, due_date = '2027-02-22T00:00:00.000Z' WHERE id = 'ap-ipva-2027'`
+  );
+  taxSummary = await getVehicleDetailsSummary('company-test', 'vehicle-1', { now: new Date('2027-02-15T15:00:00Z') });
+  assert.equal(taxSummary.complianceAlerts?.isTaxDueSoonOrOverdue, true, 'isTaxDueSoonOrOverdue must be TRUE when unpaid TAX_IPVA installment is due in 7 days');
+
+  // 10d. Alert ON -> OFF via CRLV exercise year when Licenciamento (2027-11-30) enters 30-day window
+  await pglite.query(
+    `UPDATE account_payables SET status = 'PAID', paid_amount = 450, balance_amount = 0 WHERE id = 'ap-ipva-2027'`
+  );
+  taxSummary = await getVehicleDetailsSummary('company-test', 'vehicle-1', { now: new Date('2027-11-10T15:00:00Z') });
+  assert.equal(taxSummary.complianceAlerts?.isTaxDueSoonOrOverdue, true, 'isTaxDueSoonOrOverdue must be TRUE 20 days before Licenciamento when CRLV is outdated');
+
+  mockVehicle.crlvExerciseYear = 2027;
+  taxSummary = await getVehicleDetailsSummary('company-test', 'vehicle-1', { now: new Date('2027-11-10T15:00:00Z') });
+  assert.equal(taxSummary.complianceAlerts?.isTaxDueSoonOrOverdue, false, 'isTaxDueSoonOrOverdue must turn OFF once CRLV 2027 is issued');
+
+  // 10e. Civil date timezone boundary: 2026-12-31T22:30:00-03:00 (already 2027-01-01T01:30:00Z in UTC, still 2026-12-31 in America/Sao_Paulo)
+  await pglite.query(`DELETE FROM account_payables WHERE id = 'ap-ipva-2027'`);
+  mockVehicle.plate = 'ABC1D21'; // final 1 (due_date 2027-01-31 in test fixture)
+  mockVehicle.crlvExerciseYear = 2026;
+  const brtDec31Night = new Date('2026-12-31T22:30:00-03:00');
+  taxSummary = await getVehicleDetailsSummary('company-test', 'vehicle-1', { now: brtDec31Night });
+  assert.equal(taxSummary.complianceAlerts?.isCrlvOutdated, false, 'At 22:30 BRT on Dec 31, civil year is still 2026 so CRLV 2026 is NOT outdated');
+  assert.equal(taxSummary.complianceAlerts?.isTaxDueSoonOrOverdue, false, 'At 22:30 BRT on Dec 31, 2027-01-31 is 31 civil days away (> 30), NOT <= 30 as in UTC');
+
+  const brtJan1Midnight = new Date('2027-01-01T00:30:00-03:00');
+  taxSummary = await getVehicleDetailsSummary('company-test', 'vehicle-1', { now: brtJan1Midnight });
+  assert.equal(taxSummary.complianceAlerts?.isCrlvOutdated, true, 'At 00:30 BRT on Jan 1, civil year is 2027 so CRLV 2026 is outdated');
+  assert.equal(taxSummary.complianceAlerts?.isTaxDueSoonOrOverdue, true, 'At 00:30 BRT on Jan 1, 2027-01-31 is 30 civil days away');
+} finally {
+  activeRawTxOverride = null;
+}
 
 console.log('vehicleDetailsAuthorityTestRunner: PASS (All aggregate fields, invariants and error cases verified)');

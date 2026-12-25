@@ -3,6 +3,89 @@ import { UnitOfWork } from '../db/uow';
 import { auditLogs } from '../db/schema';
 import type { Vehicle, KmRecord, AuditLog, VehicleOwnershipHistory } from '../types/entities';
 import type { VehicleDetailedSummary } from '../domain/services/VehicleLegacyDetailsBridge';
+import { loadTenantCivilAlertConfig } from './driverCnhStatus';
+import { diffCivilDays, toCivilDateString, todayCivilDate } from '../shared/utils/civilDate';
+
+export const VEHICLE_TAX_ALERT_WINDOW_DAYS = 30;
+
+export interface VehicleTaxCalendarAlertRow {
+  referenceYear: number;
+  taxType: string;
+  dueDate: string;
+}
+
+export interface VehicleTaxPayableAlertRow {
+  originId: string;
+  dueDate: string;
+  status: string;
+  balanceAmount: number;
+}
+
+function extractStoredIsoDate(value: unknown): string {
+  if (!value) return '';
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : '';
+  const text = String(value).trim();
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+  return match ? match[1] : '';
+}
+
+export function evaluateVehicleTaxDueSoonOrOverdue(params: {
+  todayStr: string;
+  timeZone: string;
+  vehicleId: string;
+  crlvExerciseYear?: number | null;
+  calendarRows: VehicleTaxCalendarAlertRow[];
+  activeIpvaPayables: VehicleTaxPayableAlertRow[];
+  windowDays?: number;
+}): boolean {
+  const windowDays = params.windowDays ?? VEHICLE_TAX_ALERT_WINDOW_DAYS;
+  const years = new Set<number>(params.calendarRows.map((r) => r.referenceYear));
+  for (const payable of params.activeIpvaPayables) {
+    const match = /-(\d{4})$/.exec(payable.originId);
+    if (match) years.add(Number(match[1]));
+  }
+
+  for (const year of years) {
+    const crlvCoversYear = params.crlvExerciseYear != null && Number(params.crlvExerciseYear) >= year;
+    const yearOriginId = `tax-ipva-${params.vehicleId}-${year}`;
+    const yearPayables = params.activeIpvaPayables.filter((p) => p.originId === yearOriginId);
+
+    if (yearPayables.length > 0) {
+      const hasUnpaidDueSoonOrOverdue = yearPayables.some((p) => {
+        if (p.status === 'PAID' || p.balanceAmount <= 0) return false;
+        const dueStr = extractStoredIsoDate(p.dueDate);
+        return Boolean(dueStr) && diffCivilDays(dueStr, params.todayStr, params.timeZone) <= windowDays;
+      });
+      if (hasUnpaidDueSoonOrOverdue) return true;
+    } else if (!crlvCoversYear) {
+      const yearIpvaRows = params.calendarRows.filter(
+        (r) => r.referenceYear === year && (r.taxType === 'IPVA_COTA_UNICA' || r.taxType === 'IPVA_PARCELADO'),
+      );
+      const cotaUnica = yearIpvaRows.find((r) => r.taxType === 'IPVA_COTA_UNICA');
+      const ipvaDueStr = cotaUnica
+        ? extractStoredIsoDate(cotaUnica.dueDate)
+        : yearIpvaRows
+            .map((r) => extractStoredIsoDate(r.dueDate))
+            .filter(Boolean)
+            .sort()[0] || '';
+      if (ipvaDueStr && diffCivilDays(ipvaDueStr, params.todayStr, params.timeZone) <= windowDays) {
+        return true;
+      }
+    }
+
+    if (!crlvCoversYear) {
+      const licRow = params.calendarRows.find(
+        (r) => r.referenceYear === year && r.taxType === 'LICENCIAMENTO',
+      );
+      const licDueStr = licRow ? extractStoredIsoDate(licRow.dueDate) : '';
+      if (licDueStr && diffCivilDays(licDueStr, params.todayStr, params.timeZone) <= windowDays) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
 
 export class VehicleDetailsNotFoundError extends Error {
   constructor(message = 'Veículo não encontrado') {
@@ -13,7 +96,8 @@ export class VehicleDetailsNotFoundError extends Error {
 
 export async function getVehicleDetailsSummary(
   companyId: string,
-  vehicleId: string
+  vehicleId: string,
+  options?: { now?: Date }
 ): Promise<VehicleDetailedSummary> {
   return await UnitOfWork.run(companyId, async (txContext) => {
     const raw = txContext.getRawTransaction();
@@ -279,10 +363,12 @@ export async function getVehicleDetailsSummary(
     const filesCount = Number(filesCountRes.rows?.[0]?.count || 0);
 
     // 13. Alertas preventivos calculados no servidor (complianceAlerts)
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const currentYear = new Date().getFullYear();
+    const now = options?.now ?? new Date();
+    const tenantAlertConfig = await loadTenantCivilAlertConfig(txContext, companyId);
+    const todayStr = todayCivilDate(tenantAlertConfig.timeZone, now);
+    const currentYear = Number(todayStr.slice(0, 4));
     const isMaintenanceOverdue = Boolean(vehicle.nextMaintenanceKm && vehicle.currentKm >= vehicle.nextMaintenanceKm);
-    const isInsuranceExpired = insurances.length === 0 || !insurances.some((ins: any) => ins.status === 'ACTIVE' && String(ins.endDate || '').slice(0, 10) >= todayStr);
+    const isInsuranceExpired = insurances.length === 0 || !insurances.some((ins: any) => ins.status === 'ACTIVE' && toCivilDateString(ins.endDate, tenantAlertConfig.timeZone) >= todayStr);
     const hasPendingTickets = trafficTickets.some((t: any) => t.responsibility === 'DRIVER' && !t.driverIndicatedAt && ['PENDING_IDENTIFICATION', 'IDENTIFIED'].includes(t.status));
     const isCrlvOutdated = Boolean(vehicle.crlvExerciseYear && vehicle.crlvExerciseYear < currentYear);
 
@@ -291,24 +377,50 @@ export async function getVehicleDetailsSummary(
     const vehicleUf = String(vehicle.registrationState || 'SP').toUpperCase();
     let isTaxDueSoonOrOverdue = false;
     if (plateLastDigit !== null && !Number.isNaN(plateLastDigit)) {
-      const limitDate = new Date();
-      limitDate.setDate(limitDate.getDate() + 30);
-      const limitStr = limitDate.toISOString().slice(0, 10);
-      const taxRows: any = await raw.execute(sql`
-        SELECT ipva_due_date, licensing_due_date
+      const nextYear = currentYear + 1;
+      const originCurrent = `tax-ipva-${vehicleId}-${currentYear}`;
+      const originNext = `tax-ipva-${vehicleId}-${nextYear}`;
+
+      const taxCalRes: any = await raw.execute(sql`
+        SELECT reference_year, tax_type, due_date::text AS due_date
         FROM vehicle_tax_calendar
         WHERE company_id = ${companyId}
           AND uf = ${vehicleUf}
           AND plate_last_digit = ${plateLastDigit}
-          AND exercise_year = ${currentYear}
-        LIMIT 1
+          AND reference_year IN (${currentYear}, ${nextYear})
+        ORDER BY reference_year ASC, installment ASC
       `);
-      const taxRow = taxRows.rows?.[0];
-      if (taxRow) {
-        const ipvaDue = taxRow.ipva_due_date ? String(taxRow.ipva_due_date).slice(0, 10) : '';
-        const licDue = taxRow.licensing_due_date ? String(taxRow.licensing_due_date).slice(0, 10) : '';
-        isTaxDueSoonOrOverdue = Boolean((ipvaDue && ipvaDue <= limitStr) || (licDue && licDue <= limitStr));
-      }
+      const calendarRows: VehicleTaxCalendarAlertRow[] = (taxCalRes?.rows || []).map((row: any) => ({
+        referenceYear: Number(row.reference_year),
+        taxType: String(row.tax_type || ''),
+        dueDate: extractStoredIsoDate(row.due_date),
+      }));
+
+      const taxPayablesRes: any = await raw.execute(sql`
+        SELECT origin_id, due_date::text AS due_date, status, balance_amount
+        FROM account_payables
+        WHERE company_id = ${companyId}
+          AND vehicle_id = ${vehicleId}
+          AND origin_type = 'TAX_IPVA'
+          AND origin_id IN (${originCurrent}, ${originNext})
+          AND cancelled_at IS NULL
+          AND status <> 'CANCELLED'
+      `);
+      const activeIpvaPayables: VehicleTaxPayableAlertRow[] = (taxPayablesRes?.rows || []).map((row: any) => ({
+        originId: String(row.origin_id || ''),
+        dueDate: extractStoredIsoDate(row.due_date),
+        status: String(row.status || ''),
+        balanceAmount: Number(row.balance_amount ?? 0),
+      }));
+
+      isTaxDueSoonOrOverdue = evaluateVehicleTaxDueSoonOrOverdue({
+        todayStr,
+        timeZone: tenantAlertConfig.timeZone,
+        vehicleId,
+        crlvExerciseYear: vehicle.crlvExerciseYear,
+        calendarRows,
+        activeIpvaPayables,
+      });
     }
 
     const complianceAlerts = {

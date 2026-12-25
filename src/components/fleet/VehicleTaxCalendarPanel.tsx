@@ -8,6 +8,7 @@ import {
 } from '../../api/vehicleTaxCalendarClient';
 import { CurrencyInput } from '../ui/CurrencyInput';
 import { Button } from '../ui/Button';
+import { todayCivilDate } from '../../shared/utils/civilDate';
 
 interface Props {
   plate: string;
@@ -27,7 +28,7 @@ function formatDate(iso: string): string {
  * vira multa, e um campo vazio é honesto enquanto uma data chutada não é.
  */
 export function VehicleTaxCalendarPanel({ plate, uf, vehicleId }: Props): React.ReactElement {
-  const currentYear = new Date().getFullYear();
+  const currentYear = Number(todayCivilDate().slice(0, 4));
   const [year, setYear] = useState(currentYear);
   const [schedule, setSchedule] = useState<VehicleTaxSchedule | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,7 +51,7 @@ export function VehicleTaxCalendarPanel({ plate, uf, vehicleId }: Props): React.
     return () => { cancelled = true; };
   }, [plate, uf, year]);
 
-  const hoje = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const hoje = useMemo(() => todayCivilDate(), []);
 
   const hasIpvaCalendar = useMemo(() => {
     if (!schedule?.entries) return false;
