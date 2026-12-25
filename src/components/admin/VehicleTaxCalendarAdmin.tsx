@@ -25,6 +25,8 @@ export function VehicleTaxCalendarAdmin(): React.ReactElement {
   const [entries, setEntries] = useState<VehicleTaxCalendarEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
+  const [autoGenerateEnabled, setAutoGenerateEnabled] = useState(true);
+  const [savingSetting, setSavingSetting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const [digit, setDigit] = useState('0');
@@ -36,7 +38,12 @@ export function VehicleTaxCalendarAdmin(): React.ReactElement {
   const load = async () => {
     setLoading(true);
     try {
-      setEntries(await VehicleTaxCalendarClient.list({ uf, referenceYear: year }));
+      const [items, settings] = await Promise.all([
+        VehicleTaxCalendarClient.list({ uf, referenceYear: year }),
+        VehicleTaxCalendarClient.getSettings().catch(() => ({ autoGenerateOfficialTaxPayables: true })),
+      ]);
+      setEntries(items);
+      setAutoGenerateEnabled(settings.autoGenerateOfficialTaxPayables);
     } catch {
       setMessage('Não foi possível carregar o calendário.');
     } finally {
@@ -46,12 +53,33 @@ export function VehicleTaxCalendarAdmin(): React.ReactElement {
 
   useEffect(() => { void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [uf, year]);
 
+  const alternarGeracaoAutomatica = async (enabled: boolean) => {
+    setSavingSetting(true);
+    setMessage(null);
+    try {
+      const updated = await VehicleTaxCalendarClient.updateSettings(enabled);
+      setAutoGenerateEnabled(updated.autoGenerateOfficialTaxPayables);
+      setMessage(
+        updated.autoGenerateOfficialTaxPayables
+          ? 'Geração automática ao aplicar tabela oficial ativada.'
+          : 'Geração automática desativada; lançamentos exigirão confirmação por veículo.',
+      );
+    } catch (err) {
+      setMessage(messageForUser(err, 'Não foi possível atualizar a configuração automática.'));
+    } finally {
+      setSavingSetting(false);
+    }
+  };
+
   const aplicarPresetSp = async () => {
     setMessage(null);
     setApplyingPreset(true);
     try {
       const res = await VehicleTaxCalendarClient.applyOfficialSpPreset(year, 'SP');
-      setMessage(`Calendário oficial de SP para ${year} aplicado com sucesso! (${res.appliedCount} vencimentos configurados para todos os dígitos)`);
+      const autoNote = res.autoGenerateEnabled
+        ? ` ${res.generatedPayablesCount || 0} título(s) gerado(s) automaticamente para ${res.generatedVehiclesCount || 0} veículo(s).`
+        : ' Geração automática desligada para esta empresa.';
+      setMessage(`Calendário oficial de SP para ${year} aplicado com sucesso! (${res.appliedCount} vencimentos configurados).${autoNote}`);
       if (uf !== 'SP') setUf('SP');
       await load();
     } catch (err) {
@@ -108,6 +136,20 @@ export function VehicleTaxCalendarAdmin(): React.ReactElement {
         </Button>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-graphite-200 dark:border-graphite-800 px-3 py-2 text-xs">
+        <label className="flex items-center gap-2 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={autoGenerateEnabled}
+            disabled={savingSetting}
+            onChange={(e) => { void alternarGeracaoAutomatica(e.target.checked); }}
+          />
+          <span>
+            Gerar contas a pagar automaticamente ao aplicar a tabela oficial (SP) — datas digitadas manualmente continuam exigindo confirmação por veículo.
+          </span>
+        </label>
+      </div>
+
       <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
         <Input label="UF" value={uf} onChange={(e) => setUf(e.target.value.toUpperCase().slice(0, 2))} />
         <Input label="Ano" type="number" value={String(year)} onChange={(e) => setYear(Number(e.target.value) || currentYear)} />
@@ -139,9 +181,18 @@ export function VehicleTaxCalendarAdmin(): React.ReactElement {
           <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             {entries.map((entry) => (
               <li key={entry.id} className="flex items-center justify-between gap-2 text-xs border-b border-graphite-100 dark:border-graphite-800 pb-1">
-                <span>
+                <span className="flex items-center gap-1.5">
                   Final <strong>{entry.plateLastDigit}</strong> • {VEHICLE_TAX_TYPE_LABELS[entry.taxType]}
                   {entry.taxType === 'IPVA_PARCELADO' ? ` (${entry.installment}ª)` : ''}
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                      entry.source === 'OFFICIAL_PRESET'
+                        ? 'bg-info-bg text-info-text'
+                        : 'bg-warning-bg text-warning-text'
+                    }`}
+                  >
+                    {entry.source === 'OFFICIAL_PRESET' ? 'Oficial' : 'Manual'}
+                  </span>
                 </span>
                 <span className="font-mono">{new Date(`${entry.dueDate}T00:00:00`).toLocaleDateString('pt-BR')}</span>
               </li>

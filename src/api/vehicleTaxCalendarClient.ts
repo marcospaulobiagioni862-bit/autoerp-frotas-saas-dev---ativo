@@ -1,6 +1,7 @@
 import { cachedRead, invalidateCache } from './requestCache';
 
 export type VehicleTaxType = 'IPVA_COTA_UNICA' | 'IPVA_PARCELADO' | 'LICENCIAMENTO';
+export type VehicleTaxCalendarSource = 'OFFICIAL_PRESET' | 'MANUAL';
 
 export interface VehicleTaxCalendarEntry {
   id: string;
@@ -10,12 +11,15 @@ export interface VehicleTaxCalendarEntry {
   taxType: VehicleTaxType;
   installment: number;
   dueDate: string;
+  source?: VehicleTaxCalendarSource;
   notes: string | null;
 }
 
 export interface VehicleTaxSchedule {
   plateLastDigit: number | null;
   entries: VehicleTaxCalendarEntry[];
+  generatedPayablesCount?: number;
+  generatedPayablesTotal?: number;
 }
 
 export const VEHICLE_TAX_TYPE_LABELS: Record<VehicleTaxType, string> = {
@@ -41,13 +45,33 @@ export class VehicleTaxCalendarClient {
     });
   }
 
-  static async forVehicle(plate: string, uf: string, referenceYear: number): Promise<VehicleTaxSchedule> {
+  static async forVehicle(plate: string, uf: string, referenceYear: number, vehicleId?: string): Promise<VehicleTaxSchedule> {
     const query = new URLSearchParams({ plate, uf, referenceYear: String(referenceYear) });
+    if (vehicleId) query.set('vehicleId', vehicleId);
     const body = await request(`/api/vehicle-tax-calendar/vehicle?${query}`);
-    return { plateLastDigit: body.plateLastDigit ?? null, entries: (body.entries || []) as VehicleTaxCalendarEntry[] };
+    return {
+      plateLastDigit: body.plateLastDigit ?? null,
+      entries: (body.entries || []) as VehicleTaxCalendarEntry[],
+      generatedPayablesCount: Number(body.generatedPayablesCount ?? 0),
+      generatedPayablesTotal: Number(body.generatedPayablesTotal ?? 0),
+    };
   }
 
-  static async upsert(input: Omit<VehicleTaxCalendarEntry, 'id'>): Promise<VehicleTaxCalendarEntry> {
+  static async getSettings(): Promise<{ autoGenerateOfficialTaxPayables: boolean }> {
+    const body = await request('/api/vehicle-tax-calendar/settings');
+    return { autoGenerateOfficialTaxPayables: Boolean(body.autoGenerateOfficialTaxPayables ?? true) };
+  }
+
+  static async updateSettings(autoGenerateOfficialTaxPayables: boolean): Promise<{ autoGenerateOfficialTaxPayables: boolean }> {
+    const body = await request('/api/vehicle-tax-calendar/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoGenerateOfficialTaxPayables }),
+    });
+    return { autoGenerateOfficialTaxPayables: Boolean(body.autoGenerateOfficialTaxPayables) };
+  }
+
+  static async upsert(input: Omit<VehicleTaxCalendarEntry, 'id' | 'source'>): Promise<VehicleTaxCalendarEntry> {
     invalidateCache('vehicle-tax-calendar');
     const body = await request('/api/vehicle-tax-calendar', {
       method: 'POST',
@@ -57,7 +81,18 @@ export class VehicleTaxCalendarClient {
     return body.item as VehicleTaxCalendarEntry;
   }
 
-  static async applyOfficialSpPreset(referenceYear: number, uf = 'SP'): Promise<{ appliedCount: number; referenceYear: number }> {
+  static async applyOfficialSpPreset(
+    referenceYear: number,
+    uf = 'SP',
+  ): Promise<{
+    appliedCount: number;
+    referenceYear: number;
+    source?: string;
+    autoGenerateEnabled?: boolean;
+    generatedPayablesCount?: number;
+    generatedVehiclesCount?: number;
+    skippedExistingCount?: number;
+  }> {
     invalidateCache('vehicle-tax-calendar');
     const body = await request('/api/vehicle-tax-calendar/preset', {
       method: 'POST',

@@ -143,7 +143,7 @@
     "test:vehicle-crlv-no-human-review": "tsx src/components/fleet/__tests__/vehicleCrlvNoHumanReviewRequiredRegression.test.ts",
     "test:document-ai-stalled-queue": "tsx src/server/__tests__/documentAiStalledQueueRegression.test.ts",
     "test:vehicle-owner-cep-autofill": "tsx src/components/fleet/__tests__/vehicleOwnerAndCepAutofillRegression.ts",
-    "test:vehicle-tax-calendar": "tsx src/server/__tests__/vehicleTaxCalendarRegression.ts && tsx src/server/__tests__/vehicleTaxCalendarPresetAndPayablesRegression.ts",
+    "test:vehicle-tax-calendar": "ALLOW_EPHEMERAL_PGLITE=true tsx src/server/__tests__/vehicleTaxCalendarRegression.ts && ALLOW_EPHEMERAL_PGLITE=true tsx src/server/__tests__/vehicleTaxCalendarPresetAndPayablesRegression.ts",
     "test:traffic-ticket-indication-state": "tsx src/server/__tests__/trafficTicketDriverIndicationStateMachine.ts",
     "test:user-permissions-matrix": "tsx src/server/__tests__/userPermissionsMatrixRegression.ts",
     "start": "node dist/server.mjs",

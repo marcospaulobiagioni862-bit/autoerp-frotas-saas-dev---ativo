@@ -54,6 +54,23 @@ export function registerVehicleTaxCalendarRoutes(app: Express): void {
     } catch (error) { fail(res, error); }
   });
 
+  app.get('/api/vehicle-tax-calendar/settings', async (req, res) => {
+    const actor = requirePrincipal(req, res); if (!actor) return;
+    try {
+      res.json(await VehicleTaxCalendarAuthority.getAutoGenerateSetting(actor.companyId));
+    } catch (error) { fail(res, error); }
+  });
+
+  app.put('/api/vehicle-tax-calendar/settings', async (req, res) => {
+    const actor = requireAdmin(req, res); if (!actor) return;
+    try {
+      if (typeof req.body?.autoGenerateOfficialTaxPayables !== 'boolean') {
+        throw new VehicleTaxCalendarValidationError('autoGenerateOfficialTaxPayables must be boolean');
+      }
+      res.json(await VehicleTaxCalendarAuthority.updateAutoGenerateSetting(actor.companyId, actor, req.body.autoGenerateOfficialTaxPayables));
+    } catch (error) { fail(res, error); }
+  });
+
   // Vencimentos de um veiculo no ano, derivados do ultimo digito da placa.
   app.get('/api/vehicle-tax-calendar/vehicle', async (req, res) => {
     const actor = requirePrincipal(req, res); if (!actor) return;
@@ -61,8 +78,9 @@ export function registerVehicleTaxCalendarRoutes(app: Express): void {
       const plate = String(req.query.plate || '');
       const uf = String(req.query.uf || '');
       const year = Number(req.query.referenceYear || new Date().getFullYear());
+      const vehicleId = typeof req.query.vehicleId === 'string' && req.query.vehicleId.trim() ? req.query.vehicleId.trim() : undefined;
       if (!plate || !uf) throw new VehicleTaxCalendarValidationError();
-      res.json(await VehicleTaxCalendarAuthority.forVehicle(actor.companyId, { plate, uf, referenceYear: year }));
+      res.json(await VehicleTaxCalendarAuthority.forVehicle(actor.companyId, { plate, uf, referenceYear: year, vehicleId }));
     } catch (error) { fail(res, error); }
   });
 
@@ -85,7 +103,7 @@ export function registerVehicleTaxCalendarRoutes(app: Express): void {
         return;
       }
       const year = Number(req.body?.referenceYear || new Date().getFullYear());
-      const result = await VehicleTaxCalendarAuthority.applyOfficialSpPreset(actor.companyId, actor.userId, year);
+      const result = await VehicleTaxCalendarAuthority.applyOfficialSpPreset(actor.companyId, actor, year);
       res.status(201).json(result);
     } catch (error) { fail(res, error); }
   });

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import express from 'express';
 import { createServer } from 'node:http';
+import { sql } from 'drizzle-orm';
 import { UnitOfWork } from '../../db/uow';
 import { vehicles, accountPayables, financialCategories } from '../../db/schema';
 import { registerVehicleTaxCalendarRoutes } from '../vehicleTaxCalendarRoutes';
@@ -339,7 +341,121 @@ async function testPresetAndPayables(): Promise<void> {
   }
 }
 
-testPresetAndPayables().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+async function testRealPgliteOriginAndAutoIdempotency(): Promise<void> {
+  process.env.ALLOW_EPHEMERAL_PGLITE = 'true';
+  const { db } = await import('../../db/index.js');
+
+  const pgliteClient = (db as any).$client;
+  assert.ok(pgliteClient && typeof pgliteClient.exec === 'function', 'PGlite client deve estar ativo');
+  for (const file of readdirSync('drizzle').filter((name) => name.endsWith('.sql')).sort()) {
+    try {
+      await pgliteClient.exec(readFileSync(`drizzle/${file}`, 'utf8'));
+    } catch {
+      // Migration ja aplicada no PGlite
+    }
+  }
+
+  const co = 'ph078-pglite-co';
+  const admin = { userId: 'ph078-admin', companyId: co, name: 'PH078 Admin', role: 'ADMIN', permissions: ['*'] as string[] };
+  const veh3 = 'ph078-veh-3';
+  const veh6 = 'ph078-veh-6';
+
+  await db.execute(sql`DELETE FROM account_payables WHERE company_id = ${co}`);
+  await db.execute(sql`DELETE FROM vehicle_tax_calendar WHERE company_id = ${co}`);
+  await db.execute(sql`DELETE FROM tenant_operational_configs WHERE company_id = ${co}`);
+  await db.execute(sql`DELETE FROM financial_categories WHERE company_id = ${co}`);
+  await db.execute(sql`DELETE FROM vehicles WHERE company_id = ${co}`);
+  await db.execute(sql`DELETE FROM users WHERE company_id = ${co}`);
+  await db.execute(sql`DELETE FROM companies WHERE id = ${co}`);
+
+  await db.execute(sql`INSERT INTO companies (id, name, status, created_at, updated_at) VALUES (${co}, 'PH078 PGlite Co', 'ACTIVE', NOW(), NOW())`);
+  await db.execute(sql`INSERT INTO users (id, company_id, name, email, role, active, permissions, created_at, updated_at) VALUES (${admin.userId}, ${co}, ${admin.name}, 'ph078@test.local', 'ADMIN', true, ARRAY['*'], NOW(), NOW())`);
+  await db.execute(sql`
+    INSERT INTO vehicles (id, company_id, plate, renavam, current_value, acquisition_value, registration_state, status, current_km, is_archived, created_at, updated_at)
+    VALUES
+      (${veh3}, ${co}, 'PHZ1D23', 'PH078-REN-3', 50000, 50000, 'SP', 'AVAILABLE', 1000, false, NOW(), NOW()),
+      (${veh6}, ${co}, 'PHZ4G56', 'PH078-REN-6', 40000, 40000, 'SP', 'AVAILABLE', 2000, false, NOW(), NOW())
+  `);
+
+  // PASSO 1 + 5(a): linha MANUAL nao pode gerar titulo automaticamente sem confirmacao
+  const manualEntry = await VehicleTaxCalendarAuthority.upsert(co, admin.userId, {
+    uf: 'SP',
+    referenceYear: 2027,
+    plateLastDigit: 3,
+    taxType: 'IPVA_COTA_UNICA',
+    dueDate: '2027-01-13',
+    notes: 'Digitado manualmente para teste',
+  });
+  assert.equal(manualEntry.source, 'MANUAL', 'Upsert manual deve gravar source=MANUAL');
+
+  const manualAutoAttempt = await VehicleTaxCalendarAuthority.autoGenerateOfficialTaxPayablesForYear(co, admin, {
+    uf: 'SP',
+    referenceYear: 2027,
+  });
+  assert.equal(manualAutoAttempt.generatedPayablesCount, 0, 'data digitada a mao nao gera titulo sem confirmacao');
+  assert.equal(manualAutoAttempt.skippedManualCount, 1, 'linha MANUAL deve ser ignorada na geracao automatica');
+
+  const payablesBeforePreset = await db.execute(sql`SELECT COUNT(*)::int AS cnt FROM account_payables WHERE company_id = ${co}`);
+  assert.equal(Number((payablesBeforePreset as any).rows?.[0]?.cnt ?? 0), 0, 'zero titulos antes do preset oficial');
+
+  // PASSO 2: preset oficial aplica source=OFFICIAL_PRESET e gera automaticamente quando habilitado
+  const presetRun1 = await VehicleTaxCalendarAuthority.applyOfficialSpPreset(co, admin, 2027);
+  assert.equal(presetRun1.appliedCount, 70);
+  assert.equal(presetRun1.autoGenerateEnabled, true, 'chave do tenant deve ter default ligado (true)');
+  assert.equal(presetRun1.generatedVehiclesCount, 2, 'preset oficial deve gerar titulos para os 2 veiculos elegiveis');
+  assert.equal(presetRun1.generatedPayablesCount, 2);
+
+  const scheduleVeh3 = await VehicleTaxCalendarAuthority.forVehicle(co, {
+    plate: 'PHZ1D23',
+    uf: 'SP',
+    referenceYear: 2027,
+    vehicleId: veh3,
+  });
+  assert.equal(scheduleVeh3.generatedPayablesCount, 1, 'forVehicle deve informar que ja virou titulo no contas a pagar');
+  assert.equal(scheduleVeh3.generatedPayablesTotal, 2000, '4% de 50000 = 2000');
+  assert.ok(scheduleVeh3.entries.every((e) => e.source === 'OFFICIAL_PRESET'), 'preset deve atualizar origem para OFFICIAL_PRESET');
+
+  // PASSO 3 + 5(b): reaplicar o preset uma segunda vez soma ZERO novos titulos (idempotencia)
+  const presetRun2 = await VehicleTaxCalendarAuthority.applyOfficialSpPreset(co, admin, 2027);
+  assert.equal(presetRun2.generatedPayablesCount, 0, 'segunda aplicacao do preset deve somar zero titulos');
+  assert.equal(presetRun2.skippedExistingCount, 2, 'segunda aplicacao deve acusar 2 veiculos ja gerados');
+
+  const payablesAfterRun2 = await db.execute(sql`SELECT COUNT(*)::int AS cnt FROM account_payables WHERE company_id = ${co} AND origin_type = 'TAX_IPVA'`);
+  assert.equal(Number((payablesAfterRun2 as any).rows?.[0]?.cnt ?? 0), 2, 'contagem total de account_payables permanece 2 apos segunda aplicacao');
+
+  // PASSO 4: chave por empresa desligada impede geracao automatica mesmo no preset oficial
+  await VehicleTaxCalendarAuthority.updateAutoGenerateSetting(co, admin, false);
+  const settingCheck = await VehicleTaxCalendarAuthority.getAutoGenerateSetting(co);
+  assert.equal(settingCheck.autoGenerateOfficialTaxPayables, false);
+
+  const preset2026Disabled = await VehicleTaxCalendarAuthority.applyOfficialSpPreset(co, admin, 2026);
+  assert.equal(preset2026Disabled.autoGenerateEnabled, false);
+  assert.equal(preset2026Disabled.generatedPayablesCount, 0, 'chave desligada nao gera titulos automaticamente');
+
+  // Confirmacao manual explicita em calendario MANUAL funciona pelo mesmo caminho canonico
+  await VehicleTaxCalendarAuthority.upsert(co, admin.userId, {
+    uf: 'SP',
+    referenceYear: 2026,
+    plateLastDigit: 3,
+    taxType: 'IPVA_COTA_UNICA',
+    dueDate: '2026-01-14',
+    notes: 'Confirmado manualmente',
+  });
+  const manualConfirmed = await VehicleTaxCalendarAuthority.generatePayablesForVehicle(co, admin, {
+    vehicleId: veh3,
+    referenceYear: 2026,
+    taxType: 'IPVA_COTA_UNICA',
+    totalAmount: 1850,
+  });
+  assert.equal(manualConfirmed.items.length, 1, 'confirmacao manual explicita em entrada MANUAL gera 1 titulo');
+
+  console.log('PH-078 PGlite origin, tenant toggle, and idempotency regression: PASS');
+}
+
+testPresetAndPayables()
+  .then(() => testRealPgliteOriginAndAutoIdempotency())
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

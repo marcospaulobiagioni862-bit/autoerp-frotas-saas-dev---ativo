@@ -9,6 +9,7 @@ import {
 import { CurrencyInput } from '../ui/CurrencyInput';
 import { Button } from '../ui/Button';
 import { todayCivilDate } from '../../shared/utils/civilDate';
+import { formatCurrencyBRL } from '../../shared/utils/currency';
 
 interface Props {
   plate: string;
@@ -44,12 +45,12 @@ export function VehicleTaxCalendarPanel({ plate, uf, vehicleId }: Props): React.
     setLoading(true);
     setError(null);
     setGenerateMessage(null);
-    VehicleTaxCalendarClient.forVehicle(plate, uf, year)
+    VehicleTaxCalendarClient.forVehicle(plate, uf, year, vehicleId)
       .then((result) => { if (!cancelled) setSchedule(result); })
       .catch(() => { if (!cancelled) setError('Não foi possível carregar o calendário agora.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [plate, uf, year]);
+  }, [plate, uf, year, vehicleId]);
 
   const hoje = useMemo(() => todayCivilDate(), []);
 
@@ -57,6 +58,13 @@ export function VehicleTaxCalendarPanel({ plate, uf, vehicleId }: Props): React.
     if (!schedule?.entries) return false;
     return schedule.entries.some((e) => e.taxType.startsWith('IPVA'));
   }, [schedule]);
+
+  const generatedPayablesCount = Number(schedule?.generatedPayablesCount || 0);
+  const generatedPayablesTotal = Number(schedule?.generatedPayablesTotal || 0);
+  const hasManualIpva = useMemo(
+    () => Boolean(schedule?.entries?.some((e) => e.taxType.startsWith('IPVA') && e.source !== 'OFFICIAL_PRESET')),
+    [schedule],
+  );
 
   const handleGeneratePayables = async () => {
     if (!vehicleId) return;
@@ -77,6 +85,8 @@ export function VehicleTaxCalendarPanel({ plate, uf, vehicleId }: Props): React.
         text: `${res.items.length} título(s) de IPVA gerado(s) com sucesso no Contas a Pagar!`,
       });
       setTotalAmount(0);
+      const refreshed = await VehicleTaxCalendarClient.forVehicle(plate, uf, year, vehicleId);
+      setSchedule(refreshed);
     } catch (err) {
       // Texto tecnico lido APENAS para classificar (o cliente embute o status
       // HTTP na mensagem). Nunca vai a tela: o que o usuario le sai do
@@ -147,16 +157,35 @@ export function VehicleTaxCalendarPanel({ plate, uf, vehicleId }: Props): React.
         <ul className="space-y-1.5">
           {schedule?.entries.map((entry) => {
             const vencido = entry.dueDate < hoje;
+            const isOfficial = entry.source === 'OFFICIAL_PRESET';
+            const isIpvaEntry = entry.taxType.startsWith('IPVA');
+            const alreadyGenerated = isIpvaEntry && generatedPayablesCount > 0;
             return (
               <li
                 key={entry.id}
                 className="flex items-center justify-between gap-3 rounded-lg border border-graphite-200 dark:border-graphite-800 p-2.5"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-graphite-800 dark:text-graphite-200">
-                    {VEHICLE_TAX_TYPE_LABELS[entry.taxType]}
-                    {entry.taxType === 'IPVA_PARCELADO' ? ` — ${entry.installment}ª parcela` : ''}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-xs font-semibold text-graphite-800 dark:text-graphite-200">
+                      {VEHICLE_TAX_TYPE_LABELS[entry.taxType]}
+                      {entry.taxType === 'IPVA_PARCELADO' ? ` — ${entry.installment}ª parcela` : ''}
+                    </p>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        isOfficial
+                          ? 'bg-info-bg text-info-text'
+                          : 'bg-warning-bg text-warning-text'
+                      }`}
+                    >
+                      {isOfficial ? 'Oficial (Preset)' : 'Digitado (Manual)'}
+                    </span>
+                    {alreadyGenerated && (
+                      <span className="rounded-full bg-success-bg text-success-text px-2 py-0.5 text-[10px] font-semibold">
+                        Já virou título
+                      </span>
+                    )}
+                  </div>
                   {entry.notes && <p className="text-[11px] text-graphite-500 truncate">{entry.notes}</p>}
                 </div>
                 <span
@@ -169,6 +198,30 @@ export function VehicleTaxCalendarPanel({ plate, uf, vehicleId }: Props): React.
             );
           })}
         </ul>
+      )}
+
+      {vehicleId && hasIpvaCalendar && generatedPayablesCount > 0 && (
+        <div
+          id="ipva-payables-generated-status"
+          className="rounded-lg border border-success-border bg-success-bg p-3 text-xs text-success-text flex items-center gap-2"
+        >
+          <CheckCircle className="w-4 h-4 shrink-0" />
+          <span>
+            IPVA {year} já lançado no Contas a Pagar ({generatedPayablesCount} título(s) ativo(s), total {formatCurrencyBRL(generatedPayablesTotal)}).
+          </span>
+        </div>
+      )}
+
+      {vehicleId && hasIpvaCalendar && generatedPayablesCount === 0 && hasManualIpva && (
+        <div
+          id="ipva-manual-confirmation-notice"
+          className="rounded-lg border border-warning-border bg-warning-bg p-3 text-xs text-warning-text flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            Calendário digitado manualmente: exige confirmação explícita abaixo para gerar contas a pagar.
+          </span>
+        </div>
       )}
 
       {vehicleId && hasIpvaCalendar && (
