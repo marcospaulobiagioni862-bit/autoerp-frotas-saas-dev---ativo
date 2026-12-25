@@ -17,9 +17,8 @@ import { DOCUMENT_AI_MAX_ATTEMPTS, DocumentAiQueueService } from './documentAiQu
 import { configuredDocumentAiStorageProvider, isDocumentAiAttachmentEligible } from './documentAiAttachmentPolicy';
 import { createDocumentAiAttachmentStatusSnapshot, createDocumentAiObservabilitySnapshot } from './documentAiObservability';
 import { dispatchDocumentAiExtractionFromEnvironment } from './documentAiRuntime';
+import { requireAnyPermission, requirePermission } from './permissionEnforcement';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
 const STATUSES = new Set(['PENDING', 'PROCESSING', 'REVIEW_REQUIRED', 'APPROVED', 'REJECTED', 'FAILED']);
 export const DOCUMENT_AI_RATE_LIMIT_RETRY_COOLDOWN_MS = 60_000;
 
@@ -28,33 +27,11 @@ class DocumentAiForbiddenError extends Error {}
 class DocumentAiNotFoundError extends Error {}
 class DocumentAiConflictError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
 function requirePrincipal(req: Request, res: Response, write = false): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
+  if (write) {
+    return requirePermission(req, res, 'documents.write');
   }
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.companyId || !principal.userId || !CANONICAL_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*')) return principal;
-  if (write && !permissions.includes('PROCESS_DOCUMENT_AI')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  if (!write && !permissions.includes('VIEW_DOCUMENT') && !permissions.includes('PROCESS_DOCUMENT_AI')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requireAnyPermission(req, res, ['documents.read', 'documents.write']);
 }
 
 function exactObject(value: unknown, allowed: Set<string>): Record<string, unknown> {

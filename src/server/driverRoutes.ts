@@ -4,14 +4,19 @@ import { UnitOfWork } from '../db/uow';
 import type { AuthenticatedPrincipal } from './auth';
 import type { Driver, DriverHealthAndEmergency } from '../types/entities';
 import { AuditAction, DocumentStatus, DriverStatus } from '../types/enums';
-import { hasDriverHealthPermission } from '../shared/security/driverHealthAuthorization';
 import { evaluateCnhStatus, loadTenantCivilAlertConfig } from './driverCnhStatus';
 import { registerDriverFormTokenRoutes, LGPD_HEALTH_CONSENT_VERSION } from './driverFormTokenRoutes';
+import { hasPermission, requirePermission } from './permissionEnforcement';
 
 type DriverAction = 'VIEW_DRIVER' | 'CREATE_DRIVER' | 'EDIT_DRIVER' | 'CHANGE_DRIVER_STATUS' | 'ARCHIVE_DRIVER';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const DEFAULT_WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
+const DRIVER_PERMISSION_MAP: Record<DriverAction, string> = {
+  VIEW_DRIVER: 'drivers.read',
+  CREATE_DRIVER: 'drivers.write',
+  EDIT_DRIVER: 'drivers.write',
+  CHANGE_DRIVER_STATUS: 'drivers.write',
+  ARCHIVE_DRIVER: 'drivers.write',
+};
 const STATUS_VALUES = new Set(Object.values(DriverStatus));
 const CNH_CATEGORIES = new Set(['A', 'B', 'AB', 'C', 'D', 'AD', 'E']);
 const RESIDENCE_TYPES = new Set(['HOUSE', 'APARTMENT', 'OTHER']);
@@ -27,30 +32,8 @@ class DriverValidationError extends Error {}
 class DriverConflictError extends Error {}
 class DriverNotFoundError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
-function hasDriverPermission(principal: AuthenticatedPrincipal, action: DriverAction): boolean {
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId || !CANONICAL_ROLES.has(role)) return false;
-  if (role === 'ADMIN') return true;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes(action)) return true;
-  return false;
-}
-
 function requireDriverPrincipal(req: Request, res: Response, action: DriverAction): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  if (!hasDriverPermission(principal, action)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, DRIVER_PERMISSION_MAP[action]);
 }
 
 function optionalText(value: unknown): string | undefined {
@@ -316,15 +299,7 @@ function auditState(driver: Driver): string {
   return JSON.stringify(core);
 }
 
-function healthPermission(principal: AuthenticatedPrincipal, action: 'VIEW_DRIVER_HEALTH' | 'EDIT_DRIVER_HEALTH'): boolean {
-  return hasDriverHealthPermission(action, {
-    userId: principal.userId,
-    role: principal.role,
-    active: true,
-    companyId: principal.companyId,
-    permissions: principal.permissions,
-  });
-}
+const DRIVER_HEALTH_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER'] as const;
 
 export function registerDriverRoutes(app: Express): void {
   app.get('/api/drivers', async (req: Request, res: Response) => {
@@ -367,7 +342,7 @@ export function registerDriverRoutes(app: Express): void {
       if (!email) throw new DriverValidationError('Missing email');
       const cnhExpiration = normalizeIsoDate(req.body?.cnhExpiration, 'cnhExpiration', true);
       const address = addressFrom(req.body?.address);
-      if (!healthPermission(principal, 'EDIT_DRIVER_HEALTH')) {
+      if (!hasPermission(principal, 'drivers.health.write', DRIVER_HEALTH_ROLES)) {
         res.status(403).json({ error: 'O cadastro completo do motorista inclui dados de saúde, e você não tem permissão para ver esses dados.' });
         return;
       }
@@ -456,7 +431,7 @@ export function registerDriverRoutes(app: Express): void {
         const existing = await repo.findByIdForCompany(principal.companyId, req.params.id);
         if (!existing || existing.isArchived) throw new DriverNotFoundError();
         const completingPendingDocs = existing.status === DriverStatus.PENDING_DOCS;
-        if (body.health !== undefined && !healthPermission(principal, 'EDIT_DRIVER_HEALTH')) {
+        if (body.health !== undefined && !hasPermission(principal, 'drivers.health.write', DRIVER_HEALTH_ROLES)) {
           throw new DriverValidationError('Health permission required');
         }
         let hasConsent: boolean | undefined = undefined;
@@ -601,15 +576,8 @@ export function registerDriverRoutes(app: Express): void {
   });
 
   app.get('/api/drivers/:id/health', async (req: Request, res: Response) => {
-    const principal = principalFrom(req);
-    if (!principal) {
-      res.status(401).json({ error: 'Unauthorized: Authentication required' });
-      return;
-    }
-    if (!healthPermission(principal, 'VIEW_DRIVER_HEALTH')) {
-      res.status(403).json({ error: 'Forbidden' });
-      return;
-    }
+    const principal = requirePermission(req, res, 'drivers.health.read', DRIVER_HEALTH_ROLES);
+    if (!principal) return;
     const driverId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     if (!driverId) {
       res.status(400).json({ error: 'Invalid driver health request' });
@@ -637,15 +605,8 @@ export function registerDriverRoutes(app: Express): void {
   });
 
   app.put('/api/drivers/:id/health', async (req: Request, res: Response) => {
-    const principal = principalFrom(req);
-    if (!principal) {
-      res.status(401).json({ error: 'Unauthorized: Authentication required' });
-      return;
-    }
-    if (!healthPermission(principal, 'EDIT_DRIVER_HEALTH')) {
-      res.status(403).json({ error: 'Forbidden' });
-      return;
-    }
+    const principal = requirePermission(req, res, 'drivers.health.write', DRIVER_HEALTH_ROLES);
+    if (!principal) return;
     const driverId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     const raw = req.body?.health;
     if (!driverId || !raw || typeof raw !== 'object' || Array.isArray(raw)) {

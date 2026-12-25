@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { companies, tenantOperationalConfigs } from '../db/schema';
 import { UnitOfWork } from '../db/uow';
 import { AuditAction } from '../types/enums';
+import { hasPermission } from './permissionEnforcement';
 
 export const DEFAULT_MAX_VEHICLES_LIMIT = 500;
 export const DEFAULT_MAX_DRIVERS_LIMIT = 1000;
@@ -18,6 +19,7 @@ export interface TenantProfileActor {
   userId: string;
   name: string;
   role: string;
+  isAdmin?: boolean;
   permissions?: string[];
 }
 
@@ -48,11 +50,7 @@ export class TenantProfileValidationError extends Error {}
 export class TenantProfileNotFoundError extends Error {}
 
 function assertAdmin(actor: TenantProfileActor): void {
-  const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-  if (!actor.companyId || !actor.userId) {
-    throw new TenantProfileForbiddenError();
-  }
-  if (String(actor.role || '').toUpperCase() !== 'ADMIN' && !permissions.includes('*') && !permissions.includes('MANAGE_TENANT')) {
+  if (!actor.companyId || !actor.userId || !hasPermission(actor, 'company.profile.write')) {
     throw new TenantProfileForbiddenError();
   }
 }

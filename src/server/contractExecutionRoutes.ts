@@ -40,11 +40,10 @@ import { contractVehicleTrackerTemplateValues } from './contractVehicleTrackerTe
 import { ensureInitialContractReceivable } from './contractFinanceAuthority';
 import { ContractSignatureRequiredError, contractTimestampUtc } from '../domain/contracts/contractEffectivePeriod';
 import { contractConflictResponse } from './contractConflictResponse';
+import { requireAnyPermission } from './permissionEnforcement';
 
 type ExecutionAction = 'VIEW_CONTRACT_ARTIFACT' | 'GENERATE_CONTRACT_PDF' | 'GENERATE_CONTRACT_DOCX' | 'REGISTER_CONTRACT_REVIEWED_FINAL_PDF' | 'REGISTER_CONTRACT_SIGNATURE_EVIDENCE' | 'RECONCILE_CONTRACT_FINANCE';
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
 const isSupportedDurableProvider = (p?: string): boolean => p === 'SERVER_FS' || p === 'R2';
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
 const SIGNATURE_METHODS = new Set<ContractSignatureMethod>(['SIGNED_PDF_UPLOAD', 'GOV_BR', 'NOTARY']);
 const STANDARD_TEMPLATE_KEYS = new Set<string>(
   MOVEFLEX_APPROVED_CONTRACT_MASTERS.map((item) => item.templateKey)
@@ -58,10 +57,6 @@ class ExecutionRequiredDataError extends Error {
 }
 class ExecutionNotFoundError extends Error {}
 class ExecutionConflictError extends Error {}
-
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
 
 function structuredExecutionResponse(res: Response): void {
   const originalJson = res.json.bind(res);
@@ -191,23 +186,13 @@ async function enforcePersistedTemplateAuthority(req: Request, res: Response, ne
 }
 
 function requirePrincipal(req: Request, res: Response, action: ExecutionAction): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
+  if (action === 'VIEW_CONTRACT_ARTIFACT') {
+    return requireAnyPermission(req, res, ['contracts.read', 'contracts.write', 'contracts.sign']);
   }
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId || !CANONICAL_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
+  if (action === 'RECONCILE_CONTRACT_FINANCE') {
+    return requireAnyPermission(req, res, ['contracts.bill', 'contracts.write', 'contracts.sign']);
   }
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes(action)) return principal;
-  if (action === 'VIEW_CONTRACT_ARTIFACT' && permissions.includes('VIEW_CONTRACT')) return principal;
-  if (action !== 'VIEW_CONTRACT_ARTIFACT' && (permissions.includes('EDIT_CONTRACT') || permissions.includes('SIGN_CONTRACT'))) return principal;
-  res.status(403).json({ error: 'Forbidden' });
-  return null;
+  return requireAnyPermission(req, res, ['contracts.write', 'contracts.sign']);
 }
 
 function text(value: unknown, field: string, min = 1, max = 180): string {

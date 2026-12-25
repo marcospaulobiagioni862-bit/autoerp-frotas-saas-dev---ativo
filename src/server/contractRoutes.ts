@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import { UnitOfWork } from '../db/uow';
 import { ReceivableService } from '../domain/finance/ReceivableService';
 import { assertFinancialCategoryForObligation } from '../domain/finance/FinancialCategoryAuthority';
+import { requirePermission } from './permissionEnforcement';
 import { ANNUAL_VEHICLE_DOCUMENT_TYPES } from '../domain/documents/documentPolicy';
 import type { Contract, Driver, Vehicle } from '../types/entities';
 import {
@@ -201,39 +202,26 @@ type ContractAction =
   | 'ARCHIVE_CONTRACT'
   | 'BILL_CONTRACT';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const DEFAULT_WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
-const BILL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL', 'FINANCIAL']);
+const CONTRACT_PERMISSION_MAP: Record<ContractAction, string> = {
+  VIEW_CONTRACT: 'contracts.read',
+  CREATE_CONTRACT: 'contracts.write',
+  EDIT_CONTRACT: 'contracts.write',
+  ACTIVATE_CONTRACT: 'contracts.write',
+  SUSPEND_CONTRACT: 'contracts.write',
+  RESUME_CONTRACT: 'contracts.write',
+  CLOSE_CONTRACT: 'contracts.close',
+  CANCEL_CONTRACT: 'contracts.cancel',
+  ARCHIVE_CONTRACT: 'contracts.archive',
+  BILL_CONTRACT: 'contracts.bill',
+};
 const PERIODICITIES = new Set(Object.values(RecurringFrequency));
 
 class ContractValidationError extends Error {}
 class ContractConflictError extends Error {}
 class ContractNotFoundError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
-function hasContractPermission(principal: AuthenticatedPrincipal, action: ContractAction): boolean {
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId || !CANONICAL_ROLES.has(role)) return false;
-  if (role === 'ADMIN') return true;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes(action)) return true;
-  return false;
-}
-
 function requireContractPrincipal(req: Request, res: Response, action: ContractAction): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  if (!hasContractPermission(principal, action)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, CONTRACT_PERMISSION_MAP[action]);
 }
 
 function requiredText(value: unknown, field: string, minLength = 1): string {

@@ -14,13 +14,14 @@ import {
   getMoveFlexApprovedContractMaster,
   type MoveFlexApprovedContractMaster,
 } from '../domain/contracts/moveflexApprovedContractMaster';
+import { requirePermission } from './permissionEnforcement';
 
 type TemplateAction = 'VIEW_CONTRACT_TEMPLATE' | 'MANAGE_CONTRACT_TEMPLATE';
 type TemplateSourceMode = 'MARKDOWN' | 'FILE';
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER']);
+const CANONICAL_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY'] as const;
+const WRITE_ROLES = ['ADMIN', 'MANAGER'] as const;
 
 class TemplateValidationError extends Error {}
 class TemplateNotFoundError extends Error {}
@@ -28,29 +29,13 @@ class TemplateConflictError extends Error {}
 class ApprovedMasterLockedError extends Error {}
 class ApprovedMasterMismatchError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
 function requirePrincipal(req: Request, res: Response, action: TemplateAction): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId || !CANONICAL_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes(action)) return principal;
-  if (action === 'VIEW_CONTRACT_TEMPLATE') return principal;
-  if (!WRITE_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(
+    req,
+    res,
+    action === 'VIEW_CONTRACT_TEMPLATE' ? 'contract_templates.read' : 'contract_templates.write',
+    action === 'VIEW_CONTRACT_TEMPLATE' ? CANONICAL_ROLES : WRITE_ROLES
+  );
 }
 
 function text(value: unknown, field: string, min = 1, max = 200): string {

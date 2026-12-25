@@ -6,31 +6,15 @@ import { companies } from '../db/schema';
 import { UnitOfWork } from '../db/uow';
 import { AuditAction } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
+import { requirePermission } from './permissionEnforcement';
 
-const ROLES = new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','OPERATIONAL','READONLY']);
-const WRITE_ROLES = new Set(['ADMIN','MANAGER']);
+const ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY'] as const;
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
 function requirePrincipal(req: Request, res: Response, write = false): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) { res.status(401).json({ error:'Unauthorized: Authentication required' }); return null; }
-  const role=String(principal.role||'').toUpperCase();
-  if (!principal.userId || !principal.companyId || !ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*')) return principal;
   if (write) {
-    if (!permissions.includes('MANAGE_TENANT')) {
-      res.status(403).json({ error: 'Forbidden' });
-      return null;
-    }
+    return requirePermission(req, res, 'company.profile.write');
   }
-  return principal;
+  return requirePermission(req, res, 'company.profile.read', ROLES);
 }
 function optional(value: unknown, max = 180): string | null {
   if (value === undefined || value === null) return null;

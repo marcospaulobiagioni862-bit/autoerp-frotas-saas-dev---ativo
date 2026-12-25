@@ -3,33 +3,10 @@ import type { Express, Request, Response } from 'express';
 import { UnitOfWork } from '../db/uow';
 import { AuditAction, ContractStatus } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
-
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
-
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
-function hasSignPermission(principal: AuthenticatedPrincipal): boolean {
-  if (!principal.userId || !principal.companyId) return false;
-  const role = String(principal.role || '').toUpperCase();
-  if (role === 'ADMIN') return true;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes('SIGN_CONTRACT')) return true;
-  return false;
-}
+import { requirePermission } from './permissionEnforcement';
 
 function requirePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  if (!hasSignPermission(principal)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, 'contracts.sign');
 }
 
 export function registerContractSimpleSignRoutes(app: Express): void {

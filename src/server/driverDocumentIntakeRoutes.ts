@@ -23,11 +23,15 @@ import {
   DriverDocumentIntakePromotionNotFoundError,
   promoteApprovedDriverDocumentIntake,
 } from './driverDocumentIntakePromotion';
+import { requirePermission } from './permissionEnforcement';
 
 type DriverIntakeAction = 'VIEW_DRIVER' | 'CREATE_DRIVER' | 'PROCESS_DOCUMENT_AI';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const DEFAULT_WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
+const DRIVER_INTAKE_PERMISSION_MAP: Record<DriverIntakeAction, string> = {
+  VIEW_DRIVER: 'drivers.read',
+  CREATE_DRIVER: 'drivers.write',
+  PROCESS_DOCUMENT_AI: 'documents.write',
+};
 const INTAKE_TTL_MS = 24 * 60 * 60 * 1000;
 
 class DriverDocumentIntakeValidationError extends Error {}
@@ -47,30 +51,8 @@ class DriverDocumentIntakeRenewalConflictError extends Error {
   }
 }
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
-function hasPermission(principal: AuthenticatedPrincipal, action: DriverIntakeAction): boolean {
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId || !CANONICAL_ROLES.has(role)) return false;
-  if (role === 'ADMIN') return true;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes(action)) return true;
-  return false;
-}
-
 function requirePrincipal(req: Request, res: Response, action: DriverIntakeAction): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  if (!hasPermission(principal, action)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, DRIVER_INTAKE_PERMISSION_MAP[action]);
 }
 
 function iso(value: unknown): string {

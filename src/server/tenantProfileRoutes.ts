@@ -7,24 +7,14 @@ import {
   TenantProfileValidationError,
   type TenantProfileActor,
 } from './tenantProfileAuthority';
+import { requirePermission } from './permissionEnforcement';
 
 function principal(req: Request): AuthenticatedPrincipal | undefined {
   return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
 }
 
 function requireAdmin(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const item = principal(req);
-  if (!item) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(item.role || '').toUpperCase();
-  const permissions = Array.isArray(item.permissions) ? item.permissions : [];
-  if (role !== 'ADMIN' && !permissions.includes('*') && !permissions.includes('MANAGE_TENANT')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return item;
+  return requirePermission(req, res, 'company.profile.write');
 }
 
 function actor(item: AuthenticatedPrincipal): TenantProfileActor {
@@ -33,6 +23,7 @@ function actor(item: AuthenticatedPrincipal): TenantProfileActor {
     userId: item.userId,
     name: item.name,
     role: item.role,
+    isAdmin: item.isAdmin === true,
     permissions: Array.isArray(item.permissions) ? item.permissions : [],
   };
 }

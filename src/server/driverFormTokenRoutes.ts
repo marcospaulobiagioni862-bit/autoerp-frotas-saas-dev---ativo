@@ -8,6 +8,7 @@ import { driverFormTokens, driverHealthProfiles, drivers } from '../db/schema';
 import { AuditAction } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
 import { cleanCepDigits, cleanPhoneDigits } from '../shared/utils/phoneAndZipCode';
+import { requireAnyPermission } from './permissionEnforcement';
 
 export const LGPD_HEALTH_CONSENT_TEXT =
   'Autorizo a locadora a coletar e armazenar temporariamente meus dados de saúde (medicamentos contínuos ou controlados, restrições para dirigir, alergias, tipo sanguíneo e contato de emergência) com a finalidade exclusiva de prestar socorro e assistência médica em caso de acidente de trânsito ou emergência durante a locação do veículo. Declaro ciência de que estes dados sensíveis são confidenciais, acessíveis apenas pela equipe de gestão operacional da frota, mantidos pelo prazo de vigência da locação acrescido de 30 dias após a devolução do veículo, podendo minha autorização ser revogada a qualquer momento mediante solicitação à locadora.';
@@ -26,10 +27,6 @@ const ALLOWED_HEALTH_KEYS = [
   'emergencyNotes',
 ] as const;
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
 function clientIp(req: Request): string {
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string') {
@@ -38,36 +35,13 @@ function clientIp(req: Request): string {
   return req.ip || req.socket.remoteAddress || '127.0.0.1';
 }
 
-const ALLOWED_TOKEN_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
-
-function hasDriverTokenPermission(principal: AuthenticatedPrincipal): boolean {
-  if (!principal.userId || !principal.companyId) return false;
-  const role = String(principal.role || '').toUpperCase();
-  if (role === 'ADMIN') return true;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (
-    permissions.includes('*') ||
-    permissions.includes('EDIT_DRIVER') ||
-    permissions.includes('CREATE_DRIVER') ||
-    permissions.includes('MANAGE_WHATSAPP')
-  ) {
-    return true;
-  }
-  return ALLOWED_TOKEN_ROLES.has(role);
-}
+const ALLOWED_TOKEN_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL'] as const;
 
 export function registerDriverFormTokenRoutes(app: Express): void {
   // 1. Gera link externo de 24h para envio via WhatsApp (wa.me)
   app.post('/api/drivers/:id/form-token', async (req: Request, res: Response) => {
-    const principal = principalFrom(req);
-    if (!principal) {
-      res.status(401).json({ error: 'Unauthorized: Authentication required' });
-      return;
-    }
-    if (!hasDriverTokenPermission(principal)) {
-      res.status(403).json({ error: 'Forbidden' });
-      return;
-    }
+    const principal = requireAnyPermission(req, res, ['drivers.write', 'whatsapp.write'], ALLOWED_TOKEN_ROLES);
+    if (!principal) return;
 
     const driverId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     if (!driverId) {

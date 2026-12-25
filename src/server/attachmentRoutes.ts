@@ -5,7 +5,7 @@ import {UnitOfWork} from '../db/uow';
 import type {AuthenticatedPrincipal} from './auth';
 import type {FileAttachment} from '../types/entities';
 import {AuditAction} from '../types/enums';
-import {hasDriverHealthPermission} from '../shared/security/driverHealthAuthorization';
+import {hasPermission,requirePermission} from './permissionEnforcement';
 import {
   AttachmentStorageNotFoundError,AttachmentStorageUnavailableError,AttachmentStorageValidationError,
   AttachmentStorageProviderUnconfiguredError,AttachmentStorageLegacyContentError,
@@ -17,9 +17,7 @@ import {registerVehicleDocumentIntakeRoutes} from './vehicleDocumentIntakeRoutes
 import {getMoveFlexApprovedContractMaster} from '../domain/contracts/moveflexApprovedContractMaster';
 
 type AttachmentAction='VIEW_ATTACHMENT'|'CREATE_ATTACHMENT'|'ARCHIVE_ATTACHMENT'|'RESTORE_ATTACHMENT'|'DELETE_ATTACHMENT';
-const CANONICAL_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','OPERATIONAL','READONLY']);
-const DEFAULT_WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL']);
-const CONTRACT_TEMPLATE_WRITE_ROLES=new Set(['ADMIN','MANAGER']);
+const CONTRACT_TEMPLATE_WRITE_ROLES=['ADMIN','MANAGER'] as const;
 const DOCX_MIME='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const ALLOWED_MIME_TYPES=new Set(['application/pdf','image/jpeg','image/jpg','image/png','image/webp','video/mp4',DOCX_MIME]);
 function canonicalMimeType(value:string):string{return value==='image/jpg'?'image/jpeg':value;}
@@ -44,18 +42,8 @@ class AttachmentForbiddenError extends Error{}
 class AttachmentConflictError extends Error{}
 class ApprovedContractMasterAttachmentError extends Error{}
 
-function principalFrom(req:Request):AuthenticatedPrincipal|undefined{return (req as Request&{principal?:AuthenticatedPrincipal}).principal;}
-function hasAttachmentPermission(principal:AuthenticatedPrincipal,action:AttachmentAction):boolean{
-  const role=String(principal.role||'').toUpperCase();if(!principal.userId||!principal.companyId||!CANONICAL_ROLES.has(role))return false;
-  if(role==='ADMIN')return true;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(permissions.includes('*')||permissions.includes(action))return true;
-  if(action==='VIEW_ATTACHMENT'&&permissions.includes('VIEW_DOCUMENT'))return true;
-  return false;
-}
 function requireAttachmentPrincipal(req:Request,res:Response,action:AttachmentAction):AuthenticatedPrincipal|null{
-  const principal=principalFrom(req);if(!principal){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
-  if(!hasAttachmentPermission(principal,action)){res.status(403).json({error:'Forbidden'});return null;}return principal;
+  return requirePermission(req,res,action==='VIEW_ATTACHMENT'?'documents.read':'documents.write');
 }
 function header(req:Request,name:string,required=false):string|undefined{
   const raw=req.get(name);if(!raw){if(required)throw new AttachmentValidationError(`Missing ${name}`);return undefined;}
@@ -69,7 +57,6 @@ function optionalIsoDate(value:string|undefined,field:string):string|undefined{
   if(!value)return undefined;if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new AttachmentValidationError(`Invalid ${field}`);
   const parsed=new Date(`${value}T00:00:00Z`);if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==value)throw new AttachmentValidationError(`Invalid ${field}`);return value;
 }
-function healthContext(principal:AuthenticatedPrincipal){return{userId:principal.userId,role:principal.role,active:true,companyId:principal.companyId,permissions:principal.permissions};}
 async function validateEntity(tx:any,principal:AuthenticatedPrincipal,entityType:string,entityId:string,write:boolean):Promise<void>{
   if(!ENTITY_TYPES.has(entityType))throw new AttachmentValidationError('Invalid entity type');if(!entityId||entityId.length>120)throw new AttachmentValidationError('Invalid entity id');
   if(entityType==='Vehicle'){const item=await tx.getVehicleRepo().findByIdForCompany(principal.companyId,entityId);if(!item||item.isArchived)throw new AttachmentNotFoundError();return;}
@@ -85,7 +72,7 @@ async function validateEntity(tx:any,principal:AuthenticatedPrincipal,entityType
   }
   if(entityType==='Contract'){const item=await tx.getContractRepo().findByIdForCompany(principal.companyId,entityId);if(!item||item.isArchived)throw new AttachmentNotFoundError();return;}
   if(entityType==='ContractTemplate'){
-    if(write&&!CONTRACT_TEMPLATE_WRITE_ROLES.has(String(principal.role||'').toUpperCase()))throw new AttachmentForbiddenError();
+    if(write&&!hasPermission(principal,'contract_templates.write',CONTRACT_TEMPLATE_WRITE_ROLES))throw new AttachmentForbiddenError();
     const item=await tx.getContractTemplateRepo().findByIdForCompany(principal.companyId,entityId);if(!item||item.isArchived)throw new AttachmentNotFoundError();return;
   }
   if(entityType==='TrafficTicket'){const item=await tx.getTrafficTicketRepo().findByIdForCompany(principal.companyId,entityId);if(!item)throw new AttachmentNotFoundError();return;}
@@ -138,7 +125,7 @@ async function validateEntity(tx:any,principal:AuthenticatedPrincipal,entityType
     return;
   }
   const driver=await tx.getDriverRepo().findByIdForCompany(principal.companyId,entityId);if(!driver||driver.isArchived)throw new AttachmentNotFoundError();
-  if(entityType==='HealthAndEmergency'){const action=write?'EDIT_DRIVER_HEALTH':'VIEW_DRIVER_HEALTH';if(!hasDriverHealthPermission(action,healthContext(principal)))throw new AttachmentForbiddenError();}
+  if(entityType==='HealthAndEmergency'){if(!hasPermission(principal,write?'drivers.health.write':'drivers.health.read',['ADMIN','MANAGER','OPERATIONAL_MANAGER']))throw new AttachmentForbiddenError();}
 }
 function sendAttachmentError(res:Response,error:unknown):void{
   if(error instanceof ApprovedContractMasterAttachmentError){res.status(400).json({error:'O arquivo não corresponde ao arquivo mestre aprovado da MoveFlex.'});return;}

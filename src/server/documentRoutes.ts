@@ -18,11 +18,10 @@ import {
   parseReferenceYear,
   DocumentPolicyValidationError,
 } from '../domain/documents/documentPolicy';
+import { requirePermission } from './permissionEnforcement';
 
 type DocumentAction = 'VIEW_DOCUMENT' | 'CREATE_DOCUMENT' | 'VERSION_DOCUMENT' | 'ARCHIVE_DOCUMENT' | 'RESTORE_DOCUMENT' | 'MUTATE_DOCUMENT';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const DEFAULT_WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
 const SUBJECT_TYPES = new Set<DocumentSubjectType>(['VEHICLE', 'DRIVER']);
 
 class DocumentValidationError extends Error {}
@@ -30,33 +29,8 @@ class DocumentNotFoundError extends Error {}
 class DocumentConflictError extends Error {}
 class DocumentForbiddenError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
-function hasPermission(principal: AuthenticatedPrincipal, action: DocumentAction): boolean {
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId || !CANONICAL_ROLES.has(role)) return false;
-  if (role === 'ADMIN') return true;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*')) return true;
-  if (action === 'VIEW_DOCUMENT') {
-    return permissions.includes('VIEW_DOCUMENT');
-  }
-  return permissions.includes('MUTATE_DOCUMENT') || permissions.includes(action);
-}
-
 function requirePrincipal(req: Request, res: Response, action: DocumentAction): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  if (!hasPermission(principal, action)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, action === 'VIEW_DOCUMENT' ? 'documents.read' : 'documents.write');
 }
 
 function optionalText(value: unknown, max = 1000): string | undefined {
