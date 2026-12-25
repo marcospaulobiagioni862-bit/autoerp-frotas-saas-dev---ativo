@@ -24,7 +24,7 @@ import { ContractSignatureRequiredError, requireContractEffectivePeriod } from '
 import { contractConflictResponse } from './contractConflictResponse';
 import { getOperationalISODate } from '../shared/utils/date';
 import { createAttachmentStorageFromEnvironment } from './r2AttachmentStorage';
-import { evaluateCnhStatus } from './driverCnhStatus';
+import { evaluateCnhStatus, loadTenantCivilAlertConfig, type TenantCivilAlertConfig } from './driverCnhStatus';
 import { todayCivilDate } from '../shared/utils/civilDate';
 
 function getContractShareSecret(): string {
@@ -408,9 +408,9 @@ function appendNote(existing: string | undefined, label: string, text?: string):
   return `${existing || ''}\n[${label}]: ${text}`.trim();
 }
 
-function ensureDriverEligible(driver: Driver): void {
+function ensureDriverEligible(driver: Driver, alertConfig?: TenantCivilAlertConfig): void {
   if (driver.isArchived || driver.status !== DriverStatus.ACTIVE) throw new ContractConflictError('Driver unavailable');
-  const liveCnhStatus = evaluateCnhStatus(driver.cnhExpiration);
+  const liveCnhStatus = evaluateCnhStatus(driver.cnhExpiration, alertConfig);
   if (![DocumentStatus.VALID, DocumentStatus.EXPIRING_SOON].includes(liveCnhStatus)) {
     throw new ContractConflictError('Driver CNH invalid');
   }
@@ -559,7 +559,8 @@ export function registerContractRoutes(app: Express): void {
           throw new ContractConflictError('Driver is not eligible for a V2 contract');
         }
         if (vehicle.status !== VehicleStatus.AVAILABLE) throw new ContractConflictError('Vehicle is not eligible for a V2 contract');
-        const today = todayCivilDate('America/Sao_Paulo');
+        const alertConfig = await loadTenantCivilAlertConfig(tx, principal.companyId);
+        const today = todayCivilDate(alertConfig.timeZone);
         if (driver.cnhExpiration && driver.cnhExpiration < today) throw new ContractConflictError('Driver CNH invalid');
         const vehicleBinding = await tx.getContractRepo().findBlockingByVehicle(principal.companyId, vehicleId);
         const driverBinding = await tx.getContractRepo().findBlockingByDriver(principal.companyId, driverId);
@@ -947,7 +948,8 @@ export function registerContractRoutes(app: Express): void {
         if (!(await ensureVehicleInsuranceEligible(principal.companyId, vehicle.id, today, tx))) {
           throw new ContractConflictError('Vehicle insurance unavailable');
         }
-        ensureDriverEligible(driver);
+        const alertConfig = await loadTenantCivilAlertConfig(tx, principal.companyId);
+        ensureDriverEligible(driver, alertConfig);
 
         const vehicleConflict = await tx.getContractRepo().findActiveByVehicle(principal.companyId, contract.vehicleId, contract.id);
         const driverConflict = await tx.getContractRepo().findActiveByDriver(principal.companyId, contract.driverId, contract.id);
@@ -1190,7 +1192,8 @@ export function registerContractRoutes(app: Express): void {
         if (vehicle.currentContractId !== contract.id || vehicle.currentDriverId !== contract.driverId) {
           throw new ContractConflictError('Contract binding mismatch');
         }
-        ensureDriverEligible(driver);
+        const alertConfig = await loadTenantCivilAlertConfig(tx, principal.companyId);
+        ensureDriverEligible(driver, alertConfig);
         if (competenceDate === period.effectiveStartDate) {
           return (await ensureInitialContractReceivable(contract, principal, tx))
             .filter(item => item.originType === OriginType.CONTRACT_RENT);

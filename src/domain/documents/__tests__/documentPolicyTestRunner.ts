@@ -37,8 +37,14 @@ export class DocumentPolicyTestRunner {
     const dueToday = evaluateDocumentCompliance('2026-08-19', true, now);
     assert(dueToday.complianceStatus === DocumentStatus.EXPIRING_SOON && dueToday.alertStage === 'DUE_TODAY', 'due today status');
 
-    const expiring = evaluateDocumentCompliance('2026-09-18', true, now);
-    assert(expiring.complianceStatus === DocumentStatus.EXPIRING_SOON && expiring.alertStage === 'D30', '30-day status');
+    const expiring15 = evaluateDocumentCompliance('2026-09-03', true, now);
+    assert(expiring15.complianceStatus === DocumentStatus.EXPIRING_SOON && expiring15.alertStage === 'D15', '15-day default status');
+
+    const validAt20Default = evaluateDocumentCompliance('2026-09-08', true, now);
+    assert(validAt20Default.complianceStatus === DocumentStatus.VALID && validAt20Default.alertStage === 'D30', '20-day status must be VALID under default 7/15');
+
+    const expiring30Custom = evaluateDocumentCompliance('2026-09-18', true, now, undefined, 30);
+    assert(expiring30Custom.complianceStatus === DocumentStatus.EXPIRING_SOON && expiring30Custom.alertStage === 'D30', '30-day status with custom yellowDays=30');
 
     const valid = evaluateDocumentCompliance('2026-11-18', true, now);
     assert(valid.complianceStatus === DocumentStatus.VALID && valid.alertStage === 'NONE', '91-day valid status');

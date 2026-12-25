@@ -2,6 +2,16 @@ import { DocumentStatus } from '../../types/enums';
 
 export const DEFAULT_CIVIL_TIMEZONE = 'America/Sao_Paulo';
 
+export interface DocumentAlertSettings {
+  redDays: number;
+  yellowDays: number;
+}
+
+export const DEFAULT_DOCUMENT_ALERT_SETTINGS: DocumentAlertSettings = {
+  redDays: 7,
+  yellowDays: 15,
+};
+
 const CIVIL_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -110,8 +120,8 @@ export function evaluateCnhCompliance(
 
   const timeZone = options?.timeZone || DEFAULT_CIVIL_TIMEZONE;
   const now = options?.now || new Date();
-  const yellowThreshold = options?.yellowDays ?? 30;
-  const redThreshold = options?.redDays ?? 0;
+  const yellowThreshold = options?.yellowDays ?? DEFAULT_DOCUMENT_ALERT_SETTINGS.yellowDays;
+  const redThreshold = options?.redDays ?? DEFAULT_DOCUMENT_ALERT_SETTINGS.redDays;
 
   const daysToExpiration = diffCivilDays(expirationDate, now, timeZone);
 

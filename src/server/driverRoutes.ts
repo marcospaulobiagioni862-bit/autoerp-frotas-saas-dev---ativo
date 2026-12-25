@@ -5,7 +5,7 @@ import type { AuthenticatedPrincipal } from './auth';
 import type { Driver, DriverHealthAndEmergency } from '../types/entities';
 import { AuditAction, DocumentStatus, DriverStatus } from '../types/enums';
 import { hasDriverHealthPermission } from '../shared/security/driverHealthAuthorization';
-import { evaluateCnhStatus } from './driverCnhStatus';
+import { evaluateCnhStatus, loadTenantCivilAlertConfig } from './driverCnhStatus';
 import { registerDriverFormTokenRoutes, LGPD_HEALTH_CONSENT_VERSION } from './driverFormTokenRoutes';
 
 type DriverAction = 'VIEW_DRIVER' | 'CREATE_DRIVER' | 'EDIT_DRIVER' | 'CHANGE_DRIVER_STATUS' | 'ARCHIVE_DRIVER';
@@ -366,7 +366,6 @@ export function registerDriverRoutes(app: Express): void {
       const email = normalizeEmail(req.body?.email);
       if (!email) throw new DriverValidationError('Missing email');
       const cnhExpiration = normalizeIsoDate(req.body?.cnhExpiration, 'cnhExpiration', true);
-      const cnhState = evaluateCnhStatus(cnhExpiration);
       const address = addressFrom(req.body?.address);
       if (!healthPermission(principal, 'EDIT_DRIVER_HEALTH')) {
         res.status(403).json({ error: 'O cadastro completo do motorista inclui dados de saúde, e você não tem permissão para ver esses dados.' });
@@ -389,6 +388,8 @@ export function registerDriverRoutes(app: Express): void {
       const now = new Date().toISOString();
       const item = await UnitOfWork.run(principal.companyId, async (tx) => {
         const repo = tx.getDriverRepo();
+        const alertConfig = await loadTenantCivilAlertConfig(tx, principal.companyId);
+        const cnhState = evaluateCnhStatus(cnhExpiration, alertConfig);
         if (await repo.findByCpf(principal.companyId, cpf)) throw new DriverConflictError();
         if (await repo.findByCnh(principal.companyId, cnhNumber)) throw new DriverConflictError();
         const candidate: Driver = {
@@ -477,7 +478,8 @@ export function registerDriverRoutes(app: Express): void {
         }
         const health = healthFrom(body.health, completingPendingDocs);
         const updatedCnhExpiration = body.cnhExpiration === undefined ? existing.cnhExpiration : normalizeIsoDate(body.cnhExpiration, 'cnhExpiration', true);
-        const updatedCnhStatus = evaluateCnhStatus(updatedCnhExpiration);
+        const alertConfig = await loadTenantCivilAlertConfig(tx, principal.companyId);
+        const updatedCnhStatus = evaluateCnhStatus(updatedCnhExpiration, alertConfig);
         const updated: Driver = {
           ...existing,
           fullName: body.fullName === undefined ? existing.fullName : requiredText(body.fullName, 'fullName', 3),

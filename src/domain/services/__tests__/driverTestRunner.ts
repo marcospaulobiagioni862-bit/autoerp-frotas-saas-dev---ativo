@@ -1,6 +1,8 @@
 // AutoERP Driver Domain Verification Test Suite (D01 to D20)
 
 import { DriverService, evaluateCnhStatus, isValidCPF } from '../DriverService';
+import { addDays } from '../../../shared/utils/date';
+import { todayCivilDate } from '../../../shared/utils/civilDate';
 import { seedAutoERPTestData } from '../../../persistence/seed/seedData';
 import { DriverStatus, DocumentStatus, ObligationStatus } from '../../../types/enums';
 import {
@@ -225,14 +227,24 @@ export class DriverTestRunner {
       }
     });
 
-    // D08: Detectar CNH próxima do vencimento
+    // D08: Detectar CNH próxima do vencimento (limiar padrão 7/15 e configurável)
     await test('D08', 'Detectar CNH próxima do vencimento', async () => {
-      const in20Days = new Date();
-      in20Days.setDate(in20Days.getDate() + 20);
-      const dateStr = in20Days.toISOString().split('T')[0];
-      const res = evaluateCnhStatus(dateStr);
-      if (res.status !== DocumentStatus.EXPIRING_SOON) {
-        throw new Error('Status da CNH deveria ser EXPIRING_SOON.');
+      const today = todayCivilDate();
+      const in10Days = addDays(today, 10);
+      const res10 = evaluateCnhStatus(in10Days);
+      if (res10.status !== DocumentStatus.EXPIRING_SOON) {
+        throw new Error('Status da CNH com 10 dias deveria ser EXPIRING_SOON no limiar padrão 7/15.');
+      }
+
+      const in20Days = addDays(today, 20);
+      const res20Default = evaluateCnhStatus(in20Days);
+      if (res20Default.status !== DocumentStatus.VALID) {
+        throw new Error('Status da CNH com 20 dias deveria ser VALID no limiar padrão 7/15.');
+      }
+
+      const res20Custom = evaluateCnhStatus(in20Days, { redDays: 10, yellowDays: 30 });
+      if (res20Custom.status !== DocumentStatus.EXPIRING_SOON) {
+        throw new Error('Status da CNH com 20 dias deveria ser EXPIRING_SOON quando limiar amarelo é 30.');
       }
     });
 

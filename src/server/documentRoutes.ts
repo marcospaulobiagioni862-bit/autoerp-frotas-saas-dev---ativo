@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { tenantOperationalConfigs } from '../db/schema';
 import { DEFAULT_DOCUMENT_ALERT_SETTINGS, validateDocumentAlertSettings } from '../shared/utils/documentAlertSettings';
+import { loadTenantCivilAlertConfig } from './driverCnhStatus';
 import { randomUUID } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { UnitOfWork } from '../db/uow';
@@ -280,12 +281,11 @@ export function registerDocumentRoutes(app: Express): void {
   app.get('/api/documents/alert-settings', async (req, res) => {
     const principal = requirePrincipal(req, res, 'VIEW_DOCUMENT'); if (!principal) return;
     try {
-      const settings = await UnitOfWork.run(principal.companyId, async context => {
+      const config = await UnitOfWork.run(principal.companyId, async context => {
         const tx = context.getRawTransaction?.(); if (!tx) throw new Error('Document settings persistence unavailable');
-        const rows = await tx.select({ redDays: tenantOperationalConfigs.documentRedDays, yellowDays: tenantOperationalConfigs.documentYellowDays }).from(tenantOperationalConfigs).where(eq(tenantOperationalConfigs.companyId, principal.companyId)).limit(1);
-        return rows[0] || DEFAULT_DOCUMENT_ALERT_SETTINGS;
+        return await loadTenantCivilAlertConfig(tx, principal.companyId);
       });
-      res.json({ settings });
+      res.json({ settings: { redDays: config.redDays, yellowDays: config.yellowDays }, timeZone: config.timeZone });
     } catch (error) { sendError(res, error); }
   });
   app.put('/api/documents/alert-settings', async (req, res) => {
@@ -400,7 +400,8 @@ export function registerDocumentRoutes(app: Express): void {
         );
         if (current) throw new DocumentConflictError();
         const now = new Date().toISOString();
-        const derived = evaluateDocumentCompliance(input.expirationDate, Boolean(input.attachmentId));
+        const alertConfig = await loadTenantCivilAlertConfig(tx, principal.companyId);
+        const derived = evaluateDocumentCompliance(input.expirationDate, Boolean(input.attachmentId), new Date(now), alertConfig.timeZone, alertConfig.yellowDays);
         let created = await tx.getDocumentRepo().create({
           id: randomUUID(),
           companyId: principal.companyId,
@@ -449,7 +450,8 @@ export function registerDocumentRoutes(app: Express): void {
           updatedAt: now,
         });
         if (!previous) throw new DocumentNotFoundError();
-        const derived = evaluateDocumentCompliance(input.expirationDate, Boolean(input.attachmentId));
+        const alertConfig = await loadTenantCivilAlertConfig(tx, principal.companyId);
+        const derived = evaluateDocumentCompliance(input.expirationDate, Boolean(input.attachmentId), new Date(now), alertConfig.timeZone, alertConfig.yellowDays);
         let created = await tx.getDocumentRepo().create({
           id: randomUUID(),
           companyId: principal.companyId,

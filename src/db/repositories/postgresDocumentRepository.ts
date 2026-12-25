@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { DocumentRecord, DocumentSubjectType } from '../../types/entities';
 import type { ITransactionDocumentRepository, TransactionDocumentFilters } from '../../domain/finance/ITransactionContext';
 import { evaluateDocumentCompliance } from '../../domain/documents/documentPolicy';
+import { tenantCivilAlertConfigFromRow } from '../../server/driverCnhStatus';
 
 function rowsOf(result: any): any[] {
   return Array.isArray(result?.rows) ? result.rows : [];
@@ -17,7 +18,14 @@ export class PostgresDocumentRepository implements ITransactionDocumentRepositor
 
   private map(row: any): DocumentRecord {
     const attachmentId = optionalText(row.attachment_id);
-    const derived = evaluateDocumentCompliance(optionalText(row.expiration_date), Boolean(attachmentId));
+    const alertConfig = tenantCivilAlertConfigFromRow(row);
+    const derived = evaluateDocumentCompliance(
+      optionalText(row.expiration_date),
+      Boolean(attachmentId),
+      new Date(),
+      alertConfig.timeZone,
+      alertConfig.yellowDays
+    );
     return {
       id: String(row.id),
       companyId: String(row.company_id),
@@ -45,8 +53,13 @@ export class PostgresDocumentRepository implements ITransactionDocumentRepositor
 
   async findByIdForCompany(companyId: string, id: string): Promise<DocumentRecord | null> {
     const result = await this.tx.execute(sql`
-      SELECT * FROM documents
-      WHERE company_id = ${companyId} AND id = ${id}
+      SELECT d.*,
+        toc.timezone AS tenant_timezone,
+        toc.document_red_days AS tenant_document_red_days,
+        toc.document_yellow_days AS tenant_document_yellow_days
+      FROM documents d
+      LEFT JOIN tenant_operational_configs toc ON toc.company_id = d.company_id
+      WHERE d.company_id = ${companyId} AND d.id = ${id}
       LIMIT 1
     `);
     const row = rowsOf(result)[0];
@@ -55,9 +68,14 @@ export class PostgresDocumentRepository implements ITransactionDocumentRepositor
 
   async findAllByCompany(companyId: string, filters?: TransactionDocumentFilters): Promise<DocumentRecord[]> {
     const result = await this.tx.execute(sql`
-      SELECT * FROM documents
-      WHERE company_id = ${companyId}
-      ORDER BY updated_at DESC, created_at DESC, id DESC
+      SELECT d.*,
+        toc.timezone AS tenant_timezone,
+        toc.document_red_days AS tenant_document_red_days,
+        toc.document_yellow_days AS tenant_document_yellow_days
+      FROM documents d
+      LEFT JOIN tenant_operational_configs toc ON toc.company_id = d.company_id
+      WHERE d.company_id = ${companyId}
+      ORDER BY d.updated_at DESC, d.created_at DESC, d.id DESC
     `);
     let items = rowsOf(result).map((row) => this.map(row));
     if (filters?.subjectType) items = items.filter((item) => item.subjectType === filters.subjectType);
@@ -77,13 +95,18 @@ export class PostgresDocumentRepository implements ITransactionDocumentRepositor
     referenceYear?: number
   ): Promise<DocumentRecord[]> {
     const result = await this.tx.execute(sql`
-      SELECT * FROM documents
-      WHERE company_id = ${companyId}
-        AND subject_type = ${subjectType}
-        AND subject_id = ${subjectId}
-        AND document_type = ${documentType}
-        AND COALESCE(reference_year, 0) = ${referenceYear ?? 0}
-      ORDER BY version_number DESC, created_at DESC
+      SELECT d.*,
+        toc.timezone AS tenant_timezone,
+        toc.document_red_days AS tenant_document_red_days,
+        toc.document_yellow_days AS tenant_document_yellow_days
+      FROM documents d
+      LEFT JOIN tenant_operational_configs toc ON toc.company_id = d.company_id
+      WHERE d.company_id = ${companyId}
+        AND d.subject_type = ${subjectType}
+        AND d.subject_id = ${subjectId}
+        AND d.document_type = ${documentType}
+        AND COALESCE(d.reference_year, 0) = ${referenceYear ?? 0}
+      ORDER BY d.version_number DESC, d.created_at DESC
     `);
     return rowsOf(result).map((row) => this.map(row));
   }
@@ -96,16 +119,21 @@ export class PostgresDocumentRepository implements ITransactionDocumentRepositor
     referenceYear?: number
   ): Promise<DocumentRecord | null> {
     const result = await this.tx.execute(sql`
-      SELECT * FROM documents
-      WHERE company_id = ${companyId}
-        AND subject_type = ${subjectType}
-        AND subject_id = ${subjectId}
-        AND document_type = ${documentType}
-        AND COALESCE(reference_year, 0) = ${referenceYear ?? 0}
-        AND is_current = true
-        AND is_archived = false
+      SELECT d.*,
+        toc.timezone AS tenant_timezone,
+        toc.document_red_days AS tenant_document_red_days,
+        toc.document_yellow_days AS tenant_document_yellow_days
+      FROM documents d
+      LEFT JOIN tenant_operational_configs toc ON toc.company_id = d.company_id
+      WHERE d.company_id = ${companyId}
+        AND d.subject_type = ${subjectType}
+        AND d.subject_id = ${subjectId}
+        AND d.document_type = ${documentType}
+        AND COALESCE(d.reference_year, 0) = ${referenceYear ?? 0}
+        AND d.is_current = true
+        AND d.is_archived = false
       LIMIT 1
-      FOR UPDATE
+      FOR UPDATE OF d
     `);
     const row = rowsOf(result)[0];
     return row ? this.map(row) : null;

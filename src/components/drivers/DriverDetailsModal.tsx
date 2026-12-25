@@ -62,8 +62,10 @@ import type { Driver, DriverHealthAndEmergency, FileAttachment } from '../../typ
 import { formatCurrencyBRL } from '../../shared/utils/currency';
 import {
  DriverLegacyDetailsBridge,
+ evaluateDriverCnhAlert,
  type DriverLegacyDetailedSummary,
 } from './DriverLegacyDetailsBridge';
+import { useDocumentAlertSettings } from '../../hooks/useDocumentAlertSettings';
 import { DriverProfilePhoto } from './DriverProfilePhoto';
 import { DriverCnhDocumentCard } from './DriverCnhDocumentCard';
 import {
@@ -171,6 +173,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  onEditDriver,
 }) => {
  const bridge = useMemo(() => new DriverLegacyDetailsBridge(), []);
+ const { settings: alertSettings, timeZone: alertTimeZone } = useDocumentAlertSettings();
  const [activeTab, setActiveTab] = useState<DriverTab>('overview');
  const [summary, setSummary] = useState<DriverLegacyDetailedSummary | null>(null);
  const [loading, setLoading] = useState(true);
@@ -218,6 +221,16 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  const [whatsappError, setWhatsappError] = useState<string | null>(null);
 
  const driver = summary?.driver;
+ const cnhAlert = useMemo(
+  () => driver
+   ? evaluateDriverCnhAlert(driver.cnhExpiration, {
+      redDays: alertSettings.redDays,
+      yellowDays: alertSettings.yellowDays,
+      timeZone: alertTimeZone,
+     })
+   : summary?.cnhAlert,
+  [driver, summary?.cnhAlert, alertSettings.redDays, alertSettings.yellowDays, alertTimeZone]
+ );
  const currentResidenceDocument = summary?.documents.find((item) => {
  const type = String(item.documentType || '').toLocaleUpperCase('pt-BR');
  return item.isCurrent && !item.isArchived && type.includes('RESID');
@@ -611,7 +624,7 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  <div className="flex flex-wrap items-center gap-2">
  <h2 className="text-lg font-bold">{driver.fullName}</h2>
  {getStatusBadge(driver.status)}
- {getCnhBadge(summary.cnhAlert.status)}
+ {getCnhBadge(cnhAlert!.status)}
  </div>
  <p className="text-xs text-graphite-500 font-mono">CPF: {driver.cpf} • CNH: {driver.cnhNumber} ({driver.cnhCategory})</p>
  </div>
@@ -634,10 +647,10 @@ export const DriverDetailsModal: React.FC<DriverDetailsModalProps> = ({
  </div>
  </div>
 
- {summary.cnhAlert.status !== DocumentStatus.VALID && (
+ {cnhAlert!.status !== DocumentStatus.VALID && (
  <div className="p-3.5 rounded-xl border bg-warning-bg border-warning-border text-xs">
  <ShieldAlert className="w-4 h-4 inline mr-2" />
- <strong>Alerta de CNH:</strong> {summary.cnhAlert.message}
+ <strong>Alerta de CNH:</strong> {cnhAlert!.message}
  </div>
  )}
 

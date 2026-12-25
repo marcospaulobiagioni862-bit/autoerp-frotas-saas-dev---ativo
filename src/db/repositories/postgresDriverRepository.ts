@@ -2,7 +2,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { ITransactionDriverRepository } from '../../domain/finance/ITransactionContext';
 import type { Driver } from '../../types/entities';
 import { DocumentStatus, DriverStatus } from '../../types/enums';
-import { evaluateCnhStatus } from '../../server/driverCnhStatus';
+import { evaluateCnhStatus, tenantCivilAlertConfigFromRow } from '../../server/driverCnhStatus';
 
 function rowsOf(result: any): any[] {
   return Array.isArray(result?.rows) ? result.rows : [];
@@ -60,7 +60,7 @@ export class PostgresDriverRepository implements ITransactionDriverRepository {
       cnhCategory: String(row.cnh_category || ''),
       cnhExpiration: String(row.cnh_expiration || ''),
       cnhEar: typeof row.cnh_ear === 'boolean' ? row.cnh_ear : undefined,
-      cnhStatus: evaluateCnhStatus(String(row.cnh_expiration || '')),
+      cnhStatus: evaluateCnhStatus(String(row.cnh_expiration || ''), tenantCivilAlertConfigFromRow(row)),
       appPlatforms: Array.isArray(row.app_platforms) ? row.app_platforms.map(String) : [],
       status: String(row.status || (row.active ? 'ACTIVE' : 'INACTIVE')) as DriverStatus,
       currentVehicleId: row.current_vehicle_id || undefined,
@@ -76,6 +76,9 @@ export class PostgresDriverRepository implements ITransactionDriverRepository {
   private async queryOne(companyId: string, predicate: SQL<unknown>): Promise<Driver | null> {
     const result = await this.tx.execute(sql`
       SELECT d.*,
+        toc.timezone AS tenant_timezone,
+        toc.document_red_days AS tenant_document_red_days,
+        toc.document_yellow_days AS tenant_document_yellow_days,
         (
           SELECT v.id FROM vehicles v
           WHERE v.company_id = ${companyId}
@@ -93,6 +96,7 @@ export class PostgresDriverRepository implements ITransactionDriverRepository {
           LIMIT 1
         ) AS current_contract_id
       FROM drivers d
+      LEFT JOIN tenant_operational_configs toc ON toc.company_id = d.company_id
       WHERE d.company_id = ${companyId} AND ${predicate}
       ORDER BY d.updated_at DESC, d.id
       LIMIT 1
@@ -107,8 +111,12 @@ export class PostgresDriverRepository implements ITransactionDriverRepository {
 
   async findByIdForCompanyWithLock(companyId: string, id: string): Promise<Driver | null> {
     const result = await this.tx.execute(sql`
-      SELECT d.*
+      SELECT d.*,
+        toc.timezone AS tenant_timezone,
+        toc.document_red_days AS tenant_document_red_days,
+        toc.document_yellow_days AS tenant_document_yellow_days
       FROM drivers d
+      LEFT JOIN tenant_operational_configs toc ON toc.company_id = d.company_id
       WHERE d.company_id = ${companyId} AND d.id = ${id}
       FOR UPDATE OF d
     `);
@@ -119,6 +127,9 @@ export class PostgresDriverRepository implements ITransactionDriverRepository {
   async findAllByCompany(companyId: string): Promise<Driver[]> {
     const result = await this.tx.execute(sql`
       SELECT d.*,
+        toc.timezone AS tenant_timezone,
+        toc.document_red_days AS tenant_document_red_days,
+        toc.document_yellow_days AS tenant_document_yellow_days,
         (
           SELECT v.id FROM vehicles v
           WHERE v.company_id = ${companyId}
@@ -136,6 +147,7 @@ export class PostgresDriverRepository implements ITransactionDriverRepository {
           LIMIT 1
         ) AS current_contract_id
       FROM drivers d
+      LEFT JOIN tenant_operational_configs toc ON toc.company_id = d.company_id
       WHERE d.company_id = ${companyId}
       ORDER BY d.name, d.id
     `);

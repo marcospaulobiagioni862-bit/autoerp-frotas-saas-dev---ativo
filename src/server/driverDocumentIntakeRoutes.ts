@@ -5,7 +5,7 @@ import { UnitOfWork } from '../db/uow';
 import { AuditAction, DocumentStatus, DriverStatus } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
 import { decideDriverCnhRenewal } from './driverCnhRenewalPolicy';
-import { evaluateCnhStatus } from './driverCnhStatus';
+import { evaluateCnhStatus, loadTenantCivilAlertConfig } from './driverCnhStatus';
 import { projectApprovedCnhDriverDraft } from './driverDocumentIntakeApprovedCnhDraft';
 import type { DriverDocumentIntakeState } from './driverDocumentIntakeAuthority';
 import {
@@ -433,7 +433,8 @@ export function registerDriverDocumentIntakeRoutes(app: Express): void {
         }
 
         const now = new Date().toISOString();
-        const cnhStatus = draft.cnhExpiration ? evaluateCnhStatus(draft.cnhExpiration) : DocumentStatus.PENDING;
+        const alertConfig = await loadTenantCivilAlertConfig(context, principal.companyId);
+        const cnhStatus = draft.cnhExpiration ? evaluateCnhStatus(draft.cnhExpiration, alertConfig) : DocumentStatus.PENDING;
 
         if (renewal.kind !== 'NEW') {
           if (renewal.kind === 'IDENTITY_CONFLICT') {

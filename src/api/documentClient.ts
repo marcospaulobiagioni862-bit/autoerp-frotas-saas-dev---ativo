@@ -1,7 +1,10 @@
 import { markBusinessError } from './apiErrorPresentation';
+import { DEFAULT_CIVIL_TIMEZONE } from '../shared/utils/civilDate';
 import { validateDocumentAlertSettings, type DocumentAlertSettings } from '../shared/utils/documentAlertSettings';
 import type { DocumentRecord, DocumentSubjectType } from '../types/entities';
 import { DocumentStatus } from '../types/enums';
+
+const alertTimeZoneMap = new WeakMap<DocumentAlertSettings, string>();
 
 export class DocumentApiError extends Error {
   constructor(public readonly status: number, message: string, exibivel: boolean) {
@@ -107,10 +110,23 @@ export interface VersionDocumentInput {
 }
 
 export class DocumentClient {
+  static timeZoneFor(settings?: DocumentAlertSettings | null): string {
+    if (settings && alertTimeZoneMap.has(settings)) {
+      return alertTimeZoneMap.get(settings)!;
+    }
+    return DEFAULT_CIVIL_TIMEZONE;
+  }
+
   static async alertSettings(): Promise<DocumentAlertSettings> {
     const response = await fetch('/api/documents/alert-settings', { credentials: 'include' });
     if (!response.ok) throw new DocumentApiError(response.status, 'Falha ao carregar prazos de alerta', true);
-    return validateDocumentAlertSettings((await response.json()).settings);
+    const payload = await response.json();
+    const validated = validateDocumentAlertSettings(payload.settings);
+    const timeZone = typeof payload.timeZone === 'string' && payload.timeZone.trim()
+      ? payload.timeZone.trim()
+      : DEFAULT_CIVIL_TIMEZONE;
+    alertTimeZoneMap.set(validated, timeZone);
+    return validated;
   }
   static async updateAlertSettings(settings: DocumentAlertSettings): Promise<DocumentAlertSettings> {
     const response = await fetch('/api/documents/alert-settings', { credentials: 'include', method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(validateDocumentAlertSettings(settings)) });

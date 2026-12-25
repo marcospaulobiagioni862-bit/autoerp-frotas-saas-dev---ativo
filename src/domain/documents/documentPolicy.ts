@@ -1,6 +1,10 @@
 import { DocumentStatus } from '../../types/enums';
 import type { DocumentAlertStage } from '../../types/entities';
-import { diffCivilDays, DEFAULT_CIVIL_TIMEZONE } from '../../shared/utils/civilDate';
+import {
+  DEFAULT_CIVIL_TIMEZONE,
+  DEFAULT_DOCUMENT_ALERT_SETTINGS,
+  diffCivilDays,
+} from '../../shared/utils/civilDate';
 
 export class DocumentPolicyValidationError extends Error {}
 
@@ -71,7 +75,8 @@ export function evaluateDocumentCompliance(
   expirationDate: string | undefined,
   hasAttachment: boolean,
   now = new Date(),
-  timeZone = DEFAULT_CIVIL_TIMEZONE
+  timeZone = DEFAULT_CIVIL_TIMEZONE,
+  yellowDays = DEFAULT_DOCUMENT_ALERT_SETTINGS.yellowDays
 ): { complianceStatus: DocumentStatus; daysToExpiration?: number; alertStage: DocumentAlertStage } {
   const daysToExpiration = daysUntilExpiration(expirationDate, now, timeZone);
   const alertStage = alertStageForDays(daysToExpiration);
@@ -79,7 +84,7 @@ export function evaluateDocumentCompliance(
   if (daysToExpiration !== undefined && daysToExpiration < 0) {
     return { complianceStatus: DocumentStatus.EXPIRED, daysToExpiration, alertStage };
   }
-  if (daysToExpiration !== undefined && daysToExpiration <= 30) {
+  if (daysToExpiration !== undefined && daysToExpiration <= yellowDays) {
     return { complianceStatus: DocumentStatus.EXPIRING_SOON, daysToExpiration, alertStage };
   }
   return { complianceStatus: DocumentStatus.VALID, daysToExpiration, alertStage };

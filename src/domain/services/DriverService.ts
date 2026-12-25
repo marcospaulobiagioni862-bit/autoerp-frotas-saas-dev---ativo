@@ -16,6 +16,7 @@ import { DriverStatus, DocumentStatus, AuditAction, ObligationStatus } from '../
 import { AuditLogger } from '../../shared/utils/auditLogger';
 import { generateUUID } from '../../shared/utils/uuid';
 import { hasDriverHealthPermission, isDriverHealthAuthorized } from '../../shared/security/driverHealthAuthorization';
+import { evaluateCnhCompliance } from '../../shared/utils/civilDate';
 
 export interface CreateDriverDTO {
   companyId: string;
@@ -100,39 +101,28 @@ export function isValidCPF(cpf: string): boolean {
   return true;
 }
 
-export function evaluateCnhStatus(expirationDateStr: string): {
+export function evaluateCnhStatus(
+  expirationDateStr: string,
+  options?: { yellowDays?: number; redDays?: number; timeZone?: string; now?: Date }
+): {
   status: DocumentStatus;
   daysToExpiration: number;
   message: string;
 } {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const expDate = new Date(expirationDateStr);
-  expDate.setHours(0, 0, 0, 0);
-
-  const diffTime = expDate.getTime() - today.getTime();
-  const daysToExpiration = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-  if (daysToExpiration < 0) {
-    return {
-      status: DocumentStatus.EXPIRED,
-      daysToExpiration,
-      message: `CNH Vencida há ${Math.abs(daysToExpiration)} dias.`,
-    };
-  } else if (daysToExpiration <= 30) {
-    return {
-      status: DocumentStatus.EXPIRING_SOON,
-      daysToExpiration,
-      message: `CNH Vence em ${daysToExpiration} dias.`,
-    };
-  } else {
-    return {
-      status: DocumentStatus.VALID,
-      daysToExpiration,
-      message: 'CNH Válida.',
-    };
+  const result = evaluateCnhCompliance(expirationDateStr, options);
+  let message = 'CNH Válida.';
+  if (result.status === DocumentStatus.PENDING) {
+    message = 'Data de validade não informada.';
+  } else if (result.status === DocumentStatus.EXPIRED) {
+    message = `CNH Vencida há ${Math.abs(result.daysToExpiration)} dias.`;
+  } else if (result.status === DocumentStatus.EXPIRING_SOON) {
+    message = `CNH Vence em ${result.daysToExpiration} dias.`;
   }
+  return {
+    status: result.status,
+    daysToExpiration: result.daysToExpiration,
+    message,
+  };
 }
 
 export class DriverService {

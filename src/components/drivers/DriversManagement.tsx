@@ -31,6 +31,7 @@ import { DriverStatus, DocumentStatus } from '../../types/enums';
 import { matchesDriverSearch } from './driverSearch';
 import { formatDateBR } from '../../shared/utils/date';
 import { evaluateCnhCompliance } from '../../shared/utils/civilDate';
+import { useDocumentAlertSettings } from '../../hooks/useDocumentAlertSettings';
 
 const DriverFormModal = lazy(() => import('./DriverFormModal').then(module => ({ default: module.DriverFormModal })));
 const DriverDetailsModal = lazy(() => import('./DriverDetailsModal').then(module => ({ default: module.DriverDetailsModal })));
@@ -62,11 +63,13 @@ function earLabel(value: boolean | undefined): string {
  return value === true ? 'EAR: Sim' : value === false ? 'EAR: Não' : 'EAR: Pendente';
 }
 
-function evaluateCnhStatus(expiration: string) {
- return evaluateCnhCompliance(expiration);
-}
-
 export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVehicle }) => {
+ const { settings: alertSettings, timeZone: alertTimeZone } = useDocumentAlertSettings();
+ const cnhAlertOptions = useMemo(() => ({
+  redDays: alertSettings.redDays,
+  yellowDays: alertSettings.yellowDays,
+  timeZone: alertTimeZone,
+ }), [alertSettings.redDays, alertSettings.yellowDays, alertTimeZone]);
  const [drivers, setDrivers] = useState<Driver[]>([]);
  const [vehiclesMap, setVehiclesMap] = useState<Record<string, string>>({});
  const [loading, setLoading] = useState(true);
@@ -138,12 +141,12 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
  if (driver.status === DriverStatus.INACTIVE) result.inactive++;
  if (driver.status === DriverStatus.BLOCKED) result.blocked++;
  if (driver.status === DriverStatus.PENDING_DOCS || driver.status === DriverStatus.PENDING) result.pendingDocs++;
- const cnhEval = evaluateCnhStatus(driver.cnhExpiration);
+ const cnhEval = evaluateCnhCompliance(driver.cnhExpiration, cnhAlertOptions);
  if (cnhEval.status === DocumentStatus.EXPIRED) result.cnhExpired++;
  if (cnhEval.status === DocumentStatus.EXPIRING_SOON) result.cnhExpiring++;
  });
  return result;
- }, [drivers]);
+ }, [drivers, cnhAlertOptions]);
 
  const filteredDrivers = useMemo(() => {
  return drivers.filter((driver) => {
@@ -155,7 +158,7 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
  if (statusFilter === 'PENDING_DOCS') {
  return driver.status === DriverStatus.PENDING_DOCS || driver.status === DriverStatus.PENDING;
  }
- const cnhEval = evaluateCnhStatus(driver.cnhExpiration);
+ const cnhEval = evaluateCnhCompliance(driver.cnhExpiration, cnhAlertOptions);
  if (statusFilter === 'CNH_EXPIRED') return cnhEval.status === DocumentStatus.EXPIRED;
  if (statusFilter === 'CNH_EXPIRING') return cnhEval.status === DocumentStatus.EXPIRING_SOON;
  if (statusFilter === 'WITH_VEHICLE') return !!driver.currentVehicleId;
@@ -166,7 +169,7 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
  if (sortOption === 'STATUS') return String(a.status).localeCompare(String(b.status), 'pt-BR');
  return a.fullName.localeCompare(b.fullName, 'pt-BR');
  });
- }, [drivers, searchTerm, statusFilter, sortOption]);
+ }, [drivers, searchTerm, statusFilter, sortOption, cnhAlertOptions]);
 
  const handleOpenCreate = () => {
  setEditingDriver(null);
@@ -349,7 +352,7 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
  <option value="INACTIVE">Inativos</option>
  <option value="BLOCKED">Bloqueados</option>
  <option value="PENDING_DOCS">Pendentes de Documentação</option>
- <option value="CNH_EXPIRING">CNH Vencendo (&lt;= 30 dias)</option>
+ <option value="CNH_EXPIRING">CNH Vencendo (&lt;= {alertSettings.yellowDays} dias)</option>
  <option value="CNH_EXPIRED">CNH Vencida</option>
  <option value="WITH_VEHICLE">Com Veículo Alocado</option>
  <option value="WITHOUT_VEHICLE">Sem Veículo Alocado</option>
@@ -399,7 +402,7 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
  </thead>
  <tbody className="divide-y divide-graphite-200 dark:divide-graphite-800 text-xs">
  {filteredDrivers.map((driver) => {
- const cnhEval = evaluateCnhStatus(driver.cnhExpiration);
+ const cnhEval = evaluateCnhCompliance(driver.cnhExpiration, cnhAlertOptions);
  const vehicleName = driver.currentVehicleId ? vehiclesMap[driver.currentVehicleId] : null;
  return (
  <tr
@@ -487,7 +490,7 @@ export const DriversManagement: React.FC<DriversManagementProps> = ({ onSelectVe
 
  <div className="md:hidden space-y-3">
  {filteredDrivers.map((driver) => {
- const cnhEval = evaluateCnhStatus(driver.cnhExpiration);
+ const cnhEval = evaluateCnhCompliance(driver.cnhExpiration, cnhAlertOptions);
  const vehicleName = driver.currentVehicleId ? vehiclesMap[driver.currentVehicleId] : null;
  return (
  <Card

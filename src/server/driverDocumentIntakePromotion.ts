@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { AuditAction } from '../types/enums';
 import { evaluateDocumentCompliance } from '../domain/documents/documentPolicy';
+import { tenantCivilAlertConfigFromRow, type TenantCivilAlertConfig } from './driverCnhStatus';
 import type { AuthenticatedPrincipal } from './auth';
 import { projectApprovedCnhDriverDraft } from './driverDocumentIntakeApprovedCnhDraft';
 
@@ -64,6 +65,7 @@ async function ensureDriverCnhDocumentRecord(
   driver: any,
   attachmentId: string,
   now: string,
+  alertConfig?: TenantCivilAlertConfig,
 ): Promise<void> {
   const documentRepo = context.getDocumentRepo?.();
   if (!documentRepo) {
@@ -103,7 +105,8 @@ async function ensureDriverCnhDocumentRecord(
   }
 
   const expirationDate = dateOnly(driver.cnhExpiration) || undefined;
-  const derived = evaluateDocumentCompliance(expirationDate, true, new Date(now));
+  const resolvedConfig = alertConfig ?? tenantCivilAlertConfigFromRow(undefined);
+  const derived = evaluateDocumentCompliance(expirationDate, true, new Date(now), resolvedConfig.timeZone, resolvedConfig.yellowDays);
   const created = await documentRepo.create({
     id: randomUUID(),
     companyId: principal.companyId,
@@ -172,7 +175,10 @@ export async function promoteApprovedDriverDocumentIntake(
       attachment.entity_id,
       attachment.document_type,
       attachment.content_state,
-      attachment.is_archived
+      attachment.is_archived,
+      toc.timezone AS tenant_timezone,
+      toc.document_red_days AS tenant_document_red_days,
+      toc.document_yellow_days AS tenant_document_yellow_days
     FROM driver_document_intakes intake
     JOIN document_ai_extractions extraction
       ON extraction.company_id = intake.company_id
@@ -180,6 +186,8 @@ export async function promoteApprovedDriverDocumentIntake(
     JOIN file_attachments attachment
       ON attachment.company_id = intake.company_id
      AND attachment.id = intake.attachment_id
+    LEFT JOIN tenant_operational_configs toc
+      ON toc.company_id = intake.company_id
     WHERE intake.company_id = ${principal.companyId}
       AND intake.id = ${intakeId}
       AND intake.created_by = ${principal.userId}
@@ -188,6 +196,7 @@ export async function promoteApprovedDriverDocumentIntake(
   `);
   const row = rows(result)[0];
   if (!row) throw new DriverDocumentIntakePromotionNotFoundError();
+  const alertConfig = tenantCivilAlertConfigFromRow(row);
 
   const attachmentId = text(row.attachment_id);
   const approvedExtractionId = text(row.approved_extraction_id);
@@ -215,7 +224,7 @@ export async function promoteApprovedDriverDocumentIntake(
       throw new DriverDocumentIntakePromotionConflictError('CONSUMED_BY_DIFFERENT_DRIVER');
     }
     if (attachmentOnDriver) {
-      await ensureDriverCnhDocumentRecord(context, principal, driver, attachmentId, new Date().toISOString());
+      await ensureDriverCnhDocumentRecord(context, principal, driver, attachmentId, new Date().toISOString(), alertConfig);
       return { driverId: driver.id, attachmentId, promoted: false };
     }
     if (!attachmentOnIntake || !attachmentIsUsable) {
@@ -241,7 +250,7 @@ export async function promoteApprovedDriverDocumentIntake(
       throw new DriverDocumentIntakePromotionConflictError('CONSUMED_ATTACHMENT_RECOVERY_FAILED');
     }
     await auditAttachmentRelink(context, principal, attachmentId, intakeId, driver.id, recoveredAt, 'RECOVER_CONSUMED_DRIVER_CNH');
-    await ensureDriverCnhDocumentRecord(context, principal, driver, attachmentId, recoveredAt);
+    await ensureDriverCnhDocumentRecord(context, principal, driver, attachmentId, recoveredAt, alertConfig);
     return { driverId: driver.id, attachmentId, promoted: false };
   }
 
@@ -312,7 +321,7 @@ export async function promoteApprovedDriverDocumentIntake(
     await auditAttachmentRelink(context, principal, attachmentId, intakeId, driver.id, now);
   }
 
-  await ensureDriverCnhDocumentRecord(context, principal, driver, attachmentId, now);
+  await ensureDriverCnhDocumentRecord(context, principal, driver, attachmentId, now, alertConfig);
 
   const intakeUpdate = await tx.execute(sql`
     UPDATE driver_document_intakes

@@ -7,6 +7,7 @@ import { DocumentStatus, OriginType, AuditAction } from '../../types/enums';
 import { generateUUID } from '../../shared/utils/uuid';
 import { AuditLogger } from '../../shared/utils/auditLogger';
 import { PayableService } from '../finance/PayableService';
+import { evaluateCnhCompliance } from '../../shared/utils/civilDate';
 
 export interface CreateVehicleDocumentParams {
   companyId:string;vehicleId:string;documentType:string;documentNumber?:string;issueDate?:string;expirationDate:string;cost?:number;notes?:string;fileUrl?:string;fileName?:string;generatePayable?:boolean;categoryId?:string;userId:string;userName:string;
@@ -24,8 +25,7 @@ export class FleetComplianceService {
   private static attachmentRepo=new FileAttachmentRepository();
 
   static calculateDocumentStatus(expirationDate:string):DocumentStatus{
-    const today=new Date();today.setHours(0,0,0,0);const exp=new Date(expirationDate);exp.setHours(0,0,0,0);const diffDays=Math.ceil((exp.getTime()-today.getTime())/(1000*60*60*24));
-    return diffDays<0?DocumentStatus.EXPIRED:diffDays<=30?DocumentStatus.EXPIRING_SOON:DocumentStatus.VALID;
+    return evaluateCnhCompliance(expirationDate).status;
   }
 
   static isCrlvSituationValid(situacao?: string, expirationDate?: string): boolean {

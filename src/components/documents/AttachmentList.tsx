@@ -1,5 +1,6 @@
 import { messageForUser } from '../../api/apiErrorPresentation';
 import { useDocumentAlertSettings } from '../../hooks/useDocumentAlertSettings';
+import { DEFAULT_CIVIL_TIMEZONE } from '../../shared/utils/civilDate';
 import { documentExpirationState, type DocumentAlertSettings, DEFAULT_DOCUMENT_ALERT_SETTINGS } from '../../shared/utils/documentAlertSettings';
 import { downloadBlob } from '../../shared/utils/downloadBlob';
 import React, { useEffect, useState } from 'react';
@@ -33,9 +34,9 @@ interface AttachmentListProps {
 const DOCUMENT_AI_MIME_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 const DOCUMENT_AI_WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
 
-function expirationLabel(expirationDate?: string, settings: DocumentAlertSettings = DEFAULT_DOCUMENT_ALERT_SETTINGS): { text: string; className: string } | null {
+function expirationLabel(expirationDate?: string, settings: DocumentAlertSettings = DEFAULT_DOCUMENT_ALERT_SETTINGS, timeZone = DEFAULT_CIVIL_TIMEZONE): { text: string; className: string } | null {
  if (!expirationDate) return null;
- const state = documentExpirationState(expirationDate, settings);
+ const state = documentExpirationState(expirationDate, settings, undefined, timeZone);
  if (!state) return null;
  const days = state.days;
  const dateLabel = new Date(`${expirationDate}T00:00:00Z`).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
@@ -71,7 +72,7 @@ export function AttachmentList({
  contextLabels = {},
 }: AttachmentListProps) {
  const { user } = useAuth();
- const { settings: alertSettings } = useDocumentAlertSettings();
+ const { settings: alertSettings, timeZone: alertTimeZone } = useDocumentAlertSettings();
  const [attachments, setAttachments] = useState<FileAttachment[]>(initialAttachments || []);
  const [loading, setLoading] = useState(!initialAttachments);
  const [error, setError] = useState<string | null>(null);
@@ -340,7 +341,7 @@ export function AttachmentList({
  const documentAiEligible = contentAvailable && DOCUMENT_AI_MIME_TYPES.has(att.mimeType);
  const extractionStatus = showDocumentAiControls ? attachmentStatuses[att.id] : undefined;
  const extractionBadge = extractionStatus ? extractionStatusLabel(extractionStatus.status) : null;
- const expirationBadge = showExpirationState ? expirationLabel(att.expirationDate, alertSettings) : null;
+ const expirationBadge = showExpirationState ? expirationLabel(att.expirationDate, alertSettings, alertTimeZone) : null;
  const contextLabel = contextLabels[att.id];
  return (
  <li key={att.id} className="p-4 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between hover:bg-gray-50 dark:hover:bg-gray-800/50">

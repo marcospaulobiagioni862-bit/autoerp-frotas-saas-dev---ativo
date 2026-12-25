@@ -193,6 +193,21 @@ await db.execute(sql`
 `);
 
 await db.execute(sql`
+  CREATE TABLE IF NOT EXISTS tenant_operational_configs (
+    company_id text PRIMARY KEY,
+    timezone text NOT NULL DEFAULT 'America/Sao_Paulo',
+    currency text NOT NULL DEFAULT 'BRL',
+    max_vehicles_limit integer NOT NULL DEFAULT 500,
+    max_drivers_limit integer NOT NULL DEFAULT 1000,
+    document_red_days integer NOT NULL DEFAULT 7,
+    document_yellow_days integer NOT NULL DEFAULT 15,
+    logo_url text,
+    updated_at timestamp NOT NULL DEFAULT now(),
+    updated_by text NOT NULL
+  );
+`);
+
+await db.execute(sql`
   CREATE TABLE IF NOT EXISTS drivers (
     id text PRIMARY KEY,
     company_id text NOT NULL,

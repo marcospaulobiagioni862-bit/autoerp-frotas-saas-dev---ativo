@@ -6,6 +6,7 @@ import { DriverClient } from '../../api/driverClient';
 import type { Driver, FileAttachment } from '../../types/entities';
 import { DocumentStatus } from '../../types/enums';
 import { evaluateCnhCompliance } from '../../shared/utils/civilDate';
+import { useDocumentAlertSettings } from '../../hooks/useDocumentAlertSettings';
 import { Button } from '../ui/Button';
 import { DocumentPreviewModal } from '../documents/DocumentPreviewModal';
 
@@ -21,6 +22,7 @@ function dateLabel(value?: string): string {
 }
 
 export function DriverCnhDocumentCard({ driverId, refreshKey }: DriverCnhDocumentCardProps) {
+ const { settings: alertSettings, timeZone: alertTimeZone } = useDocumentAlertSettings();
  const [attachment, setAttachment] = useState<FileAttachment | null>(null);
  const [driver, setDriver] = useState<Driver | null>(null);
  const [loading, setLoading] = useState(true);
@@ -95,22 +97,29 @@ export function DriverCnhDocumentCard({ driverId, refreshKey }: DriverCnhDocumen
  };
 
  const earLabel = driver?.cnhEar === true ? 'Sim' : driver?.cnhEar === false ? 'Não' : 'Pendente';
- const cnhEval = driver?.cnhExpiration ? evaluateCnhCompliance(driver.cnhExpiration) : null;
+ const cnhEval = driver?.cnhExpiration
+  ? evaluateCnhCompliance(driver.cnhExpiration, {
+     redDays: alertSettings.redDays,
+     yellowDays: alertSettings.yellowDays,
+     timeZone: alertTimeZone,
+    })
+  : null;
  const isExpired = cnhEval?.status === DocumentStatus.EXPIRED;
  const isExpiring = cnhEval?.status === DocumentStatus.EXPIRING_SOON;
+ const isExpiringRed = isExpiring && cnhEval?.color === 'RED';
 
  const cardBorderClass = isExpired
  ? (cnhEval?.inGracePeriod
  ? 'border-warning-border bg-warning-bg '
  : 'border-error-border bg-error-bg ')
  : isExpiring
- ? 'border-warning-border bg-warning-bg '
+ ? (isExpiringRed ? 'border-error-border bg-error-bg ' : 'border-warning-border bg-warning-bg ')
  : 'border-success-border bg-success-bg ';
 
  const iconColorClass = isExpired
  ? (cnhEval?.inGracePeriod ? 'text-warning-icon' : 'text-error-icon')
  : isExpiring
- ? 'text-warning-icon'
+ ? (isExpiringRed ? 'text-error-icon' : 'text-warning-icon')
  : 'text-success-icon';
 
  const statusBadge = cnhEval ? (
@@ -125,7 +134,7 @@ export function DriverCnhDocumentCard({ driverId, refreshKey }: DriverCnhDocumen
  </span>
  )
  ) : isExpiring ? (
- <span className="inline-flex items-center gap-1 rounded bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-text ">
+ <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${isExpiringRed ? 'bg-error-bg text-error-text ' : 'bg-warning-bg text-warning-text '}`}>
  <Clock className="h-3 w-3" /> Vence em {cnhEval.daysToExpiration}d
  </span>
  ) : (

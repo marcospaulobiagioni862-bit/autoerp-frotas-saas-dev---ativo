@@ -1,12 +1,13 @@
 import { ContractClient } from '../../api/contractClient';
 import { DetailAuthorityClient } from '../../api/detailAuthorityClient';
+import { DocumentClient } from '../../api/documentClient';
 import { FinanceDepositClient } from '../../api/financeDepositClient';
 import { FinanceObligationClient } from '../../api/financeObligationClient';
 import { TrafficTicketClient } from '../../api/trafficTicketClient';
 import type { CommunicationLog, DocumentRecord, Driver } from '../../types/entities';
 import { DocumentStatus, DriverStatus, ObligationStatus } from '../../types/enums';
 import { selectCurrentBlockingContract } from '../../domain/operations/fleetOperationalState';
-import { evaluateCnhCompliance } from '../../shared/utils/civilDate';
+import { DEFAULT_DOCUMENT_ALERT_SETTINGS, evaluateCnhCompliance, todayCivilDate } from '../../shared/utils/civilDate';
 
 export interface DriverLegacyDetailedSummary {
   driver: Driver;
@@ -33,12 +34,15 @@ export interface DriverLegacyDetailedSummary {
   };
 }
 
-function evaluateExpiration(expirationDate: string): {
+export function evaluateDriverCnhAlert(
+  expirationDate: string,
+  options?: { redDays?: number; yellowDays?: number; timeZone?: string; now?: Date }
+): {
   status: DocumentStatus;
   daysToExpiration: number;
   message: string;
 } {
-  const result = evaluateCnhCompliance(expirationDate);
+  const result = evaluateCnhCompliance(expirationDate, options);
   let message = 'CNH Válida.';
   if (result.status === DocumentStatus.PENDING) {
     message = 'Data de validade não informada.';
@@ -68,15 +72,22 @@ function obligationBalance(item: any): number {
  * no localRepositories/IndexedDB/localStorage fallback.
  */
 export class DriverLegacyDetailsBridge {
-  async getSupplementalSummary(driver: Driver): Promise<DriverLegacyDetailedSummary> {
+  async getSupplementalSummary(
+    driver: Driver,
+    alertOptions?: { redDays?: number; yellowDays?: number; timeZone?: string }
+  ): Promise<DriverLegacyDetailedSummary> {
     const driverId = driver.id;
-    const [contracts, trafficTickets, allReceivables, historyLogs, communicationLogs] = await Promise.all([
+    const [contracts, trafficTickets, allReceivables, historyLogs, communicationLogs, loadedSettings] = await Promise.all([
       ContractClient.list(),
       TrafficTicketClient.list({ driverId }),
       FinanceObligationClient.listReceivables(),
       DetailAuthorityClient.listAudit('Driver', driverId),
       DetailAuthorityClient.listDriverCommunications(driverId),
+      alertOptions?.redDays !== undefined && alertOptions?.yellowDays !== undefined
+        ? Promise.resolve({ redDays: alertOptions.redDays, yellowDays: alertOptions.yellowDays })
+        : DocumentClient.alertSettings().catch(() => DEFAULT_DOCUMENT_ALERT_SETTINGS),
     ]);
+    const resolvedTimeZone = alertOptions?.timeZone || DocumentClient.timeZoneFor(loadedSettings);
 
     const contractHistory = contracts.filter((item) => item.driverId === driverId);
     const currentContract = driver.currentContractId
@@ -87,7 +98,7 @@ export class DriverLegacyDetailsBridge {
       contractHistory.map((contract) => FinanceDepositClient.getByContract(contract.id))
     )).filter((item): item is NonNullable<typeof item> => item !== null);
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayCivilDate(resolvedTimeZone);
     const pendingReceivables = receivables.filter((item) =>
       item.status === ObligationStatus.PENDING ||
       item.status === ObligationStatus.PARTIALLY_PAID ||
@@ -125,7 +136,11 @@ export class DriverLegacyDetailsBridge {
         overdueCount: overdueReceivables.length,
         financialStatus,
       },
-      cnhAlert: evaluateExpiration(driver.cnhExpiration),
+      cnhAlert: evaluateDriverCnhAlert(driver.cnhExpiration, {
+        redDays: loadedSettings.redDays,
+        yellowDays: loadedSettings.yellowDays,
+        timeZone: resolvedTimeZone,
+      }),
     };
   }
 
