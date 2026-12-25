@@ -5,6 +5,7 @@ import { PayableService } from '../domain/finance/PayableService';
 import { AuditAction, OriginType } from '../types/enums';
 import type { Insurance } from '../types/entities';
 import type { AuthenticatedPrincipal } from './auth';
+import { hasPermission } from './permissionEnforcement';
 
 export interface InsuranceExpenseCategory { id:string; name:string; type:string; }
 export interface CreateInsuranceAuthorityInput {
@@ -22,14 +23,10 @@ export class InsuranceNotFoundError extends Error{}
 export class InsuranceForbiddenError extends Error{}
 export class InsuranceConflictError extends Error{}
 
-const WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL']);
 function rows(result:any):any[]{return Array.isArray(result?.rows)?result.rows:[];}
 function normalizePolicy(value:string):string{return value.trim().toUpperCase().replace(/\s+/g,' ');}
 function assertWrite(principal:AuthenticatedPrincipal):void{
-  const role=String(principal.role||'').toUpperCase();
-  if(role==='ADMIN') return;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(!permissions.includes('*')&&!permissions.includes('INSURANCE_WRITE'))throw new InsuranceForbiddenError('Acesso negado: Seguro sem permissão de escrita');
+  if(!hasPermission(principal,'insurance.write'))throw new InsuranceForbiddenError('Acesso negado: Seguro sem permissão de escrita');
 }
 function validateDate(value:string,label:string):void{
   if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new InsuranceValidationError(`${label} inválida`);

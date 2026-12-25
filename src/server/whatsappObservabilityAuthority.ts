@@ -1,9 +1,10 @@
 import { sql } from 'drizzle-orm';
 import { UnitOfWork } from '../db/uow';
 import type { AuthenticatedPrincipal } from './auth';
+import { hasPermission } from './permissionEnforcement';
 
 const DEFAULT_WINDOW_DAYS = 30;
-const READ_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
+const READ_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY'] as const;
 
 type QueryResult = { rows?: unknown[] } | unknown[];
 
@@ -42,10 +43,7 @@ function isoOrNull(value: unknown): string | null {
 }
 
 function assertRead(principal: AuthenticatedPrincipal): void {
-  const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!principal.companyId || !principal.userId
-    || (!READ_ROLES.has(role) && !permissions.includes('*') && !permissions.includes('MANAGE_WHATSAPP'))) {
+  if (!principal.companyId || !principal.userId || !hasPermission(principal, 'whatsapp.read', READ_ROLES)) {
     throw new WhatsappObservabilityForbiddenError('Forbidden');
   }
 }

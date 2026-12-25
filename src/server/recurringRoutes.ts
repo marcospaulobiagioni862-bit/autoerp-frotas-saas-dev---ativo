@@ -23,24 +23,22 @@ import { registerFinanceCashFlowRoutes } from './financeCashFlowRoutes';
 import { registerFinanceObligationHistoryRoutes } from './financeObligationHistoryRoutes';
 import { registerTelemetryRoutes } from './telemetryRoutes';
 import { registerCreditCardStatementRoutes } from './creditCardStatementRoutes';
+import { requirePermission } from './permissionEnforcement';
 
 type RecurringAction = 'VIEW_RECURRING' | 'MUTATE_RECURRING' | 'VIEW_NOTIFICATIONS' | 'READ_NOTIFICATIONS';
-const READ_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER', 'OPERATIONAL', 'READONLY']);
-const MUTATION_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER']);
+const READ_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER', 'OPERATIONAL', 'READONLY'] as const;
+const MUTATION_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER'] as const;
 
 class RecurringValidationError extends Error {}
 class RecurringNotFoundError extends Error {}
 class RecurringForbiddenError extends Error {}
-function principal(req: Request): AuthenticatedPrincipal | undefined { return (req as Request & { principal?: AuthenticatedPrincipal }).principal; }
 function requirePrincipal(req: Request, res: Response, action: RecurringAction): AuthenticatedPrincipal | null {
-  const item = principal(req);
-  if (!item) { res.status(401).json({ error: 'Unauthorized: Authentication required' }); return null; }
-  const role = String(item.role || '').toUpperCase();
-  const permissions = Array.isArray(item.permissions) ? item.permissions : [];
-  const explicit = permissions.includes('*') || permissions.includes(action);
-  const allowed = action === 'MUTATE_RECURRING' ? MUTATION_ROLES.has(role) : READ_ROLES.has(role);
-  if (!explicit && !allowed) { res.status(403).json({ error: 'Forbidden' }); return null; }
-  return item;
+  return requirePermission(
+    req,
+    res,
+    action === 'MUTATE_RECURRING' ? 'recurring.write' : 'recurring.read',
+    action === 'MUTATE_RECURRING' ? MUTATION_ROLES : READ_ROLES
+  );
 }
 function requiredText(value: unknown, max = 400): string { const text = typeof value === 'string' ? value.trim() : ''; if (!text || text.length > max) throw new RecurringValidationError(); return text; }
 function optionalText(value: unknown, max = 200): string | undefined { if (value === undefined || value === null || value === '') return undefined; const text = String(value).trim(); if (!text || text.length > max) throw new RecurringValidationError(); return text; }

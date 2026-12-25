@@ -10,6 +10,7 @@ import {
   TrafficTicketNotFoundError,
   TrafficTicketValidationError,
 } from './trafficTicketAuthority';
+import { hasPermission } from './permissionEnforcement';
 
 export interface TrafficTicketDriverIndication {
   id: string;
@@ -32,7 +33,6 @@ export interface UpdateTrafficTicketDriverIndicationInput {
   notes?: string;
 }
 
-const WRITE_ROLES = new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL']);
 const TRANSITIONS:Record<TrafficTicketDriverIndicationStatus,ReadonlySet<TrafficTicketDriverIndicationStatus>>={
   [TrafficTicketDriverIndicationStatus.PENDING]:new Set([TrafficTicketDriverIndicationStatus.COMMUNICATED,TrafficTicketDriverIndicationStatus.APPEAL,TrafficTicketDriverIndicationStatus.CANCELLED]),
   [TrafficTicketDriverIndicationStatus.COMMUNICATED]:new Set([TrafficTicketDriverIndicationStatus.DOCUMENTS_SENT,TrafficTicketDriverIndicationStatus.APPEAL,TrafficTicketDriverIndicationStatus.CANCELLED]),
@@ -49,10 +49,7 @@ function optional(value:unknown):string|undefined{return value===null||value===u
 function iso(value:unknown):string{return value instanceof Date?value.toISOString():new Date(String(value)).toISOString();}
 function dateOnly(value:unknown):string|undefined{return value===null||value===undefined||value===''?undefined:String(value).slice(0,10);}
 function assertWrite(principal:AuthenticatedPrincipal):void{
-  const role=String(principal.role||'').toUpperCase();
-  if(role==='ADMIN') return;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(!permissions.includes('*')&&!permissions.includes('TRAFFIC_TICKET_WRITE'))throw new TrafficTicketForbiddenError('Acesso negado: Multas sem permissão de escrita');
+  if(!hasPermission(principal,'traffic_tickets.write'))throw new TrafficTicketForbiddenError('Acesso negado: Multas sem permissão de escrita');
 }
 function validateDate(value?:string):void{
   if(!value)return;

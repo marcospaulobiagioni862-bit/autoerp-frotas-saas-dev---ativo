@@ -1,26 +1,13 @@
 import type { Express, Request, Response } from 'express';
 import type { AuthenticatedPrincipal } from './auth';
 import { SecurityDepositLifecycleAuthority } from './securityDepositLifecycleAuthority';
+import { requireAnyPermission } from './permissionEnforcement';
 
-const MUTATION_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER']);
-
-function principal(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
+const MUTATION_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER'] as const;
+const MUTATION_PERMS = ['security_deposits.write', 'financial.receipt.register', 'financial.payment.register', 'financial.write'] as const;
 
 function requireMutationPrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const actor = principal(req);
-  if (!actor) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(actor.role || '').toUpperCase();
-  const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-  if (!permissions.includes('*') && !permissions.includes('RECEIPT_REGISTER') && !permissions.includes('PAYMENT_REGISTER') && !MUTATION_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return actor;
+  return requireAnyPermission(req, res, MUTATION_PERMS, MUTATION_ROLES);
 }
 
 function text(value: unknown, label: string, max = 1000): string {

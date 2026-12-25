@@ -6,6 +6,7 @@ import {
   FinanceMasterDataAuthority,
   type FinanceMasterDataActor,
 } from './financeMasterDataAuthority';
+import { requireAnyPermission } from './permissionEnforcement';
 
 class FinanceMasterDataValidationError extends Error {}
 
@@ -22,21 +23,11 @@ function requirePrincipal(req: Request, res: Response): AuthenticatedPrincipal |
   return item;
 }
 
-const MASTER_DATA_WRITE_ROLES = new Set(['ADMIN', 'FINANCIAL_MANAGER', 'MANAGER']);
-const MASTER_DATA_WRITE_PERMS = new Set(['*', 'FINANCIAL_MASTER_DATA_MANAGE', 'FINANCE_WRITE']);
+const MASTER_DATA_WRITE_ROLES = ['ADMIN', 'FINANCIAL_MANAGER', 'MANAGER'] as const;
+const MASTER_DATA_WRITE_PERMS = ['financial.master_data.write', 'financial.write', 'FINANCIAL_MASTER_DATA_MANAGE', 'FINANCE_WRITE'] as const;
 
 function requireMasterDataWritePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const item = requirePrincipal(req, res);
-  if (!item) return null;
-  const role = String(item.role || '').toUpperCase();
-  if (role === 'ADMIN') return item;
-  const permissions = Array.isArray(item.permissions) ? item.permissions : [];
-  const hasPerm = permissions.some((p) => MASTER_DATA_WRITE_PERMS.has(p));
-  if (!hasPerm && !MASTER_DATA_WRITE_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return item;
+  return requireAnyPermission(req, res, MASTER_DATA_WRITE_PERMS, MASTER_DATA_WRITE_ROLES);
 }
 
 function actorFrom(item: AuthenticatedPrincipal): FinanceMasterDataActor {

@@ -17,6 +17,7 @@ import { DepositService } from '../domain/finance/DepositService';
 import { FinancialPeriodService } from '../domain/finance/FinancialPeriodService';
 import { FinancialAuthorizationService } from '../domain/finance/FinancialAuthorizationService';
 import { parseCurrencyDraft, roundCurrency } from '../shared/utils/currency';
+import { hasAnyPermission, isAdminSubject } from './permissionEnforcement';
 
 function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
   return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
@@ -28,15 +29,14 @@ function requireFinancePrincipal(req: Request, res: Response, requiredPermission
     res.status(401).json({ error: 'Unauthorized: Authentication required' });
     return null;
   }
-  const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
 
-  if (role === 'ADMIN' || permissions.includes('*')) return principal;
+  if (isAdminSubject(principal)) return principal;
 
   if (requiredPermission) {
     const requiredList = Array.isArray(requiredPermission) ? requiredPermission : [requiredPermission];
-    const hasAny = requiredList.some((p) => FinancialAuthorizationService.matchesPermission(permissions, p));
-    if (!hasAny) {
+    const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
+    const hasLegacyMatch = requiredList.some((p) => FinancialAuthorizationService.matchesPermission(permissions, p));
+    if (!hasLegacyMatch && !hasAnyPermission(principal, requiredList)) {
       res.status(403).json({ error: 'Forbidden' });
       return null;
     }

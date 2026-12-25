@@ -22,9 +22,9 @@ import {
   isDocumentAiRuntimeAvailableFromEnvironment,
 } from './documentAiRuntime';
 import { DocumentAiQueueService } from './documentAiQueue';
+import { requireAnyPermission, requirePermission } from './permissionEnforcement';
 
-const ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL','READONLY']);
-const WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL']);
+const ROLES=['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL','READONLY'] as const;
 const TTL_MS=24*60*60*1000;
 const DRAFT_FIELDS=new Set([
   'plate','noticeNumber','organName','infractionCode','description','infractionDate','infractionTime','infractionLocation',
@@ -38,21 +38,11 @@ class ValidationError extends Error {}
 class NotFoundError extends Error {}
 class ConflictError extends Error {}
 
-function principalFrom(req:Request):AuthenticatedPrincipal|undefined {
-  return (req as Request&{principal?:AuthenticatedPrincipal}).principal;
-}
 function requirePrincipal(req:Request,res:Response,write=false):AuthenticatedPrincipal|null {
-  const principal=principalFrom(req);
-  if(!principal){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
-  const role=String(principal.role||'').toUpperCase();
-  if(!principal.companyId||!principal.userId||!ROLES.has(role)){res.status(403).json({error:'Forbidden'});return null;}
-  if(role==='ADMIN') return principal;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(permissions.includes('*')) return principal;
-  if(write&&!permissions.includes('TRAFFIC_TICKET_WRITE')&&!permissions.includes('PROCESS_DOCUMENT_AI')){
-    res.status(403).json({error:'Forbidden'});return null;
+  if (write) {
+    return requireAnyPermission(req, res, ['traffic_tickets.write', 'documents.write']);
   }
-  return principal;
+  return requirePermission(req, res, 'traffic_tickets.read', ROLES);
 }
 function requireEmptyBody(body:unknown):void {
   if(body===undefined||body===null)return;

@@ -10,9 +10,9 @@ import {
   type ReportAiScalar,
   type ReportAiSuggestion,
 } from './reportAiSuggestion';
+import { requirePermission } from './permissionEnforcement';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
+const CANONICAL_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY'] as const;
 const STATUSES = new Set(['PENDING_REVIEW', 'CONFIRMED', 'REJECTED']);
 const SUGGESTION_ID = /^rai_[a-f0-9]{32}$/;
 const FIELD = /^[A-Za-z][A-Za-z0-9_.-]{0,119}$/;
@@ -31,29 +31,11 @@ function rows(result: QueryResult): Record<string, unknown>[] {
   return [];
 }
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
 function requirePrincipal(req: Request, res: Response, write = false): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
+  if (write) {
+    return requirePermission(req, res, 'reports.ai.review');
   }
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.companyId || !principal.userId || !CANONICAL_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*')) return principal;
-  if (write && !permissions.includes('REVIEW_REPORT_AI')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, 'reports.read', CANONICAL_ROLES);
 }
 
 function stableJson(value: unknown): string {

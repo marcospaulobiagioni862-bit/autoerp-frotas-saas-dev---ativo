@@ -27,9 +27,9 @@ import {
   WhatsappObservabilityAuthority,
   WhatsappObservabilityForbiddenError,
 } from './whatsappObservabilityAuthority';
+import { requirePermission } from './permissionEnforcement';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
+const CANONICAL_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY'] as const;
 const DRIVER_ID = /^[A-Za-z0-9._:-]{1,120}$/;
 const OUTBOX_ID = /^wao_[a-f0-9]{32}$/;
 const TEMPLATE_KEY = 'DRIVER_CNH_EXPIRY';
@@ -48,29 +48,11 @@ function rows(result: QueryResult): Record<string, unknown>[] {
   return [];
 }
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
 function requirePrincipal(req: Request, res: Response, write = false): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
+  if (write) {
+    return requirePermission(req, res, 'whatsapp.write');
   }
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.companyId || !principal.userId || !CANONICAL_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*')) return principal;
-  if (write && !permissions.includes('MANAGE_WHATSAPP')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, 'whatsapp.read', CANONICAL_ROLES);
 }
 
 function exactObject(value: unknown, allowed: Set<string>): Record<string, unknown> {

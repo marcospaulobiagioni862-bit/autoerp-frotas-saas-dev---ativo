@@ -4,6 +4,7 @@ import { UnitOfWork } from '../db/uow';
 import { OperationalAuthorityService } from './operationalAuthority';
 import type { AuthenticatedPrincipal } from './auth';
 import { AuditAction } from '../types/enums';
+import { hasPermission } from './permissionEnforcement';
 
 type QueryResult = { rows?: unknown[] } | unknown[];
 type ReplyCategory = 'PAYMENT_QUESTION' | 'DOCUMENT_QUESTION' | 'MAINTENANCE_REPORT' | 'GENERAL';
@@ -74,19 +75,18 @@ function classify(text: string): ReplyCategory {
   return 'GENERAL';
 }
 
+const READ_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY'] as const;
+const WRITE_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL'] as const;
+
 function assertRead(principal: AuthenticatedPrincipal): void {
-  const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!principal.companyId || !principal.userId || (!new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','OPERATIONAL','READONLY']).has(role) && !permissions.includes('*') && !permissions.includes('MANAGE_WHATSAPP'))) {
+  if (!principal.companyId || !principal.userId || !hasPermission(principal, 'whatsapp.read', READ_ROLES)) {
     throw new WhatsappInboundProposalForbiddenError('Forbidden');
   }
 }
 
 function assertWrite(principal: AuthenticatedPrincipal): void {
   assertRead(principal);
-  const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL']).has(role) && !permissions.includes('*') && !permissions.includes('MANAGE_WHATSAPP')) {
+  if (!hasPermission(principal, 'whatsapp.write', WRITE_ROLES)) {
     throw new WhatsappInboundProposalForbiddenError('Forbidden');
   }
 }

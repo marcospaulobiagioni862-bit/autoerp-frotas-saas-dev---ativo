@@ -8,9 +8,9 @@ import {
   TrafficTicketForbiddenError,
   TrafficTicketNotFoundError,
 } from './trafficTicketAuthority';
+import { hasAnyPermission } from './permissionEnforcement';
 
 const TEMPLATE_KEY='TRAFFIC_TICKET_NOTICE';
-const WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL']);
 const EXPECTED_PARAMETERS=['amount','autoNumber','description','driverName','dueDate','indicationDeadline','infractionCode','infractionDate','infractionLocation','organName','plate','points'];
 
 export interface TrafficTicketWhatsappPreparation {
@@ -24,10 +24,7 @@ export class TrafficTicketWhatsappConsentRequiredError extends Error{}
 
 function rows(result:any):any[]{return Array.isArray(result?.rows)?result.rows:[];}
 function assertWrite(principal:AuthenticatedPrincipal):void{
-  const role=String(principal.role||'').toUpperCase();
-  if(role==='ADMIN') return;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(!permissions.includes('*')&&!permissions.includes('MANAGE_WHATSAPP')&&!permissions.includes('TRAFFIC_TICKET_WRITE'))throw new TrafficTicketForbiddenError('Acesso negado');
+  if(!hasAnyPermission(principal,['whatsapp.write','traffic_tickets.write']))throw new TrafficTicketForbiddenError('Acesso negado');
 }
 function normalizeBrazilPhone(value:unknown):string{
   const digits=typeof value==='string'?value.replace(/\D/g,''):'';

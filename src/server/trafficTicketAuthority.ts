@@ -6,6 +6,7 @@ import { ReceivableService } from '../domain/finance/ReceivableService';
 import { AuditAction, ObligationStatus, OriginType, TicketResponsibility, TicketStatus } from '../types/enums';
 import type { AccountPayable, AccountReceivable, TrafficTicket } from '../types/entities';
 import type { AuthenticatedPrincipal } from './auth';
+import { hasPermission } from './permissionEnforcement';
 
 export interface TicketFinancialCategory { id:string; name:string; type:string; }
 export interface CreateTrafficTicketAuthorityInput {
@@ -34,7 +35,6 @@ export class TrafficTicketNotFoundError extends Error{}
 export class TrafficTicketForbiddenError extends Error{}
 export class TrafficTicketConflictError extends Error{}
 
-const WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL']);
 function rows(result:any):any[]{return Array.isArray(result?.rows)?result.rows:[];}
 function round(value:number):number{return Math.round((value+Number.EPSILON)*100)/100;}
 function normalizeAuto(value:string):string{return value.trim().toUpperCase().replace(/\s+/g,' ');}
@@ -43,10 +43,7 @@ function normalizePlate(value?:string):string|undefined{
   return plate&&plate.length>=5&&plate.length<=10?plate:undefined;
 }
 function assertWrite(principal:AuthenticatedPrincipal):void{
-  const role=String(principal.role||'').toUpperCase();
-  if(role==='ADMIN') return;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(!permissions.includes('*')&&!permissions.includes('TRAFFIC_TICKET_WRITE'))throw new TrafficTicketForbiddenError('Acesso negado: Multas sem permissão de escrita');
+  if(!hasPermission(principal,'traffic_tickets.write'))throw new TrafficTicketForbiddenError('Acesso negado: Multas sem permissão de escrita');
 }
 function validateDate(value:string,label:string):void{
   if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw new TrafficTicketValidationError(`${label} inválida`);

@@ -6,13 +6,14 @@ import { auditLogs } from '../db/schema';
 import { AuditAction } from '../types/enums';
 import type { AuditLog, CommunicationLog, Driver } from '../types/entities';
 import type { AuthenticatedPrincipal } from './auth';
+import { requirePermission } from './permissionEnforcement';
 
-const READ_ROLES = new Set([
+const READ_ROLES = [
   'ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER', 'OPERATIONAL', 'READONLY',
-]);
-const WRITE_ROLES = new Set([
+] as const;
+const WRITE_ROLES = [
   'ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER', 'OPERATIONAL',
-]);
+] as const;
 const COMMUNICATION_TYPES = new Set<CommunicationLog['type']>([
   'RENT_CHARGE', 'DUE_REMINDER', 'TICKET_ALERT', 'MAINTENANCE_ALERT', 'CUSTOM',
 ]);
@@ -21,24 +22,8 @@ class DetailValidationError extends Error {}
 class DetailNotFoundError extends Error {}
 class DetailConflictError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
 function requirePrincipal(req: Request, res: Response, write = false): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(principal.role || '').toUpperCase();
-  const allowed = write ? WRITE_ROLES : READ_ROLES;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!permissions.includes('*') && !allowed.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, write ? 'whatsapp.write' : 'reports.read', write ? WRITE_ROLES : READ_ROLES);
 }
 
 function requiredText(value: unknown, max: number): string {

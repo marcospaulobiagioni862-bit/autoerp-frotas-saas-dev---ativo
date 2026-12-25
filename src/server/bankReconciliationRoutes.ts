@@ -5,6 +5,7 @@ import {
   type ImportBankStatementInput,
   type ReconciliationActor,
 } from './bankReconciliationAuthority';
+import { requireAnyPermission } from './permissionEnforcement';
 
 class BankReconciliationValidationError extends Error {}
 
@@ -21,27 +22,18 @@ function requirePrincipal(req: Request, res: Response): AuthenticatedPrincipal |
   return actor;
 }
 
-const RECONCILIATION_WRITE_ROLES = new Set(['ADMIN', 'FINANCIAL_MANAGER', 'MANAGER']);
-const RECONCILIATION_WRITE_PERMS = new Set([
-  '*',
+const RECONCILIATION_WRITE_ROLES = ['ADMIN', 'FINANCIAL_MANAGER', 'MANAGER'] as const;
+const RECONCILIATION_WRITE_PERMS = [
+  'financial.reconciliation.write',
+  'financial.write',
   'BANK_RECONCILIATION_MATCH',
   'BANK_RECONCILIATION_UNMATCH',
   'BANK_RECONCILIATION_IGNORE',
   'FINANCE_WRITE',
-]);
+] as const;
 
 function requireReconciliationWritePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const actor = requirePrincipal(req, res);
-  if (!actor) return null;
-  const role = String(actor.role || '').toUpperCase();
-  if (role === 'ADMIN') return actor;
-  const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-  const hasPerm = permissions.some((p) => RECONCILIATION_WRITE_PERMS.has(p));
-  if (!hasPerm && !RECONCILIATION_WRITE_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return actor;
+  return requireAnyPermission(req, res, RECONCILIATION_WRITE_PERMS, RECONCILIATION_WRITE_ROLES);
 }
 
 function actorFrom(item: AuthenticatedPrincipal): ReconciliationActor {

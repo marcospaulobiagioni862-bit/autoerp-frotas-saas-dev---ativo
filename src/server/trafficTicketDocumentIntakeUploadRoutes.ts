@@ -8,19 +8,16 @@ import {
   AttachmentStorageUnavailableError,AttachmentStorageValidationError,MAX_ATTACHMENT_BYTES,type AttachmentByteStorage,
 } from './attachmentStorage';
 import {createAttachmentStorageFromEnvironment} from './r2AttachmentStorage';
+import { requirePermission } from './permissionEnforcement';
 
-const ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL']);
+const ROLES=['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL'] as const;
 const ALLOWED_MIME_TYPES=new Set(['application/pdf','image/jpeg','image/jpg','image/png','image/webp']);
 class ValidationError extends Error{}
 class NotFoundError extends Error{}
 class ConflictError extends Error{}
 
-function principalFrom(req:Request):AuthenticatedPrincipal|undefined{return (req as Request&{principal?:AuthenticatedPrincipal}).principal;}
 function requirePrincipal(req:Request,res:Response):AuthenticatedPrincipal|null{
-  const principal=principalFrom(req);if(!principal){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
-  const role=String(principal.role||'').toUpperCase(),permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(!principal.companyId||!principal.userId||(!ROLES.has(role)&&!permissions.includes('*')&&!permissions.includes('TRAFFIC_TICKET_WRITE'))){res.status(403).json({error:'Forbidden'});return null;}
-  return principal;
+  return requirePermission(req,res,'traffic_tickets.write',ROLES);
 }
 function header(req:Request,name:string,required=false):string|undefined{
   const raw=req.get(name);if(!raw){if(required)throw new ValidationError();return undefined;}

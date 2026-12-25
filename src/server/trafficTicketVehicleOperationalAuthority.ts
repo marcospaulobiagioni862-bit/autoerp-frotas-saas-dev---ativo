@@ -4,11 +4,11 @@ import { UnitOfWork } from '../db/uow';
 import { AuditAction, TicketStatus } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
 import { TrafficTicketConflictError, TrafficTicketForbiddenError, TrafficTicketNotFoundError, TrafficTicketValidationError } from './trafficTicketAuthority';
+import { hasAnyPermission } from './permissionEnforcement';
 
 export type TrafficTicketVehicleOperationalCause='DOCUMENTATION'|'TECHNICAL_CONDITION'|'OTHER_OPERATIONAL';
 export interface TrafficTicketVehicleOperationalResult{taskId:string;created:boolean;cause:TrafficTicketVehicleOperationalCause;category:'DOCUMENT'|'MAINTENANCE'|'OPERATIONAL_GENERAL';}
 
-const WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL']);
 const CAUSES=new Set<TrafficTicketVehicleOperationalCause>(['DOCUMENTATION','TECHNICAL_CONDITION','OTHER_OPERATIONAL']);
 const CONFIG:Record<TrafficTicketVehicleOperationalCause,{category:TrafficTicketVehicleOperationalResult['category'];title:string;priority:'P1'|'P2';severity:'HIGH'|'MEDIUM'}>={
   DOCUMENTATION:{category:'DOCUMENT',title:'Regularizar documentação do veículo',priority:'P1',severity:'HIGH'},
@@ -17,10 +17,7 @@ const CONFIG:Record<TrafficTicketVehicleOperationalCause,{category:TrafficTicket
 };
 function rows(result:any):any[]{return Array.isArray(result?.rows)?result.rows:[];}
 function assertWrite(principal:AuthenticatedPrincipal):void{
-  const role=String(principal.role||'').toUpperCase();
-  if(role==='ADMIN') return;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(!permissions.includes('*')&&!permissions.includes('TRAFFIC_TICKET_WRITE')&&!permissions.includes('OPERATIONS_WRITE'))throw new TrafficTicketForbiddenError('Acesso negado: pendência operacional sem permissão de escrita');
+  if(!hasAnyPermission(principal,['traffic_tickets.write','operations.write']))throw new TrafficTicketForbiddenError('Acesso negado: pendência operacional sem permissão de escrita');
 }
 function cause(value:unknown):TrafficTicketVehicleOperationalCause{
   const item=String(value||'') as TrafficTicketVehicleOperationalCause;

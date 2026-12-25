@@ -11,6 +11,7 @@ import { TrafficTicketWhatsappAuthorityService } from './trafficTicketWhatsappAu
 import { TrafficTicketVehicleOperationalAuthorityService } from './trafficTicketVehicleOperationalAuthority';
 import { registerTrafficTicketDocumentIntakeRoutes } from './trafficTicketDocumentIntakeRoutes';
 import { registerTrafficTicketDocumentIntakeUploadRoutes } from './trafficTicketDocumentIntakeUploadRoutes';
+import { requirePermission } from './permissionEnforcement';
 
 const PROTECTED_KEYS=new Set([
   'companyId','userId','createdBy','status','payableId','basePayableId','receivableId','nicPayableId',
@@ -19,14 +20,7 @@ const PROTECTED_KEYS=new Set([
 function principal(req:Request):AuthenticatedPrincipal|undefined{return (req as Request&{principal?:AuthenticatedPrincipal}).principal;}
 function requirePrincipal(req:Request,res:Response):AuthenticatedPrincipal|null{const item=principal(req);if(!item){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}return item;}
 function requireReadPrincipal(req:Request,res:Response):AuthenticatedPrincipal|null{
-  const item=principal(req);
-  if(!item?.userId||!item?.companyId){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
-  const role=String(item.role||'').toUpperCase();
-  if(role==='ADMIN') return item;
-  const permissions=Array.isArray(item.permissions)?item.permissions:[];
-  if(permissions.includes('*')||permissions.includes('VIEW_TRAFFIC_TICKET')) return item;
-  res.status(403).json({error:'Acesso negado'});
-  return null;
+  return requirePermission(req,res,'traffic_tickets.read');
 }
 function hasProtected(body:any):boolean{return Boolean(body&&typeof body==='object'&&Object.keys(body).some(key=>PROTECTED_KEYS.has(key)));}
 function text(value:unknown,max=1000):string{const item=typeof value==='string'?value.trim():'';if(!item||item.length>max)throw new TrafficTicketValidationError();return item;}

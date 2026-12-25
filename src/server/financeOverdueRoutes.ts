@@ -7,6 +7,7 @@ import {
   type OverdueObligationType,
   type OverdueProcessType,
 } from './financeOverdueAuthority';
+import { requireAnyPermission } from './permissionEnforcement';
 
 class FinanceOverdueValidationError extends Error {}
 
@@ -23,26 +24,17 @@ function requirePrincipal(req: Request, res: Response): AuthenticatedPrincipal |
   return actor;
 }
 
-const OVERDUE_WRITE_ROLES = new Set(['ADMIN', 'FINANCIAL_MANAGER', 'MANAGER']);
-const OVERDUE_WRITE_PERMS = new Set([
-  '*',
+const OVERDUE_WRITE_ROLES = ['ADMIN', 'FINANCIAL_MANAGER', 'MANAGER'] as const;
+const OVERDUE_WRITE_PERMS = [
+  'financial.overdue.write',
+  'financial.write',
   'FINANCIAL_OVERDUE_PROCESS',
   'FINANCIAL_LATE_CHARGE_RULE_MANAGE',
   'FINANCE_WRITE',
-]);
+] as const;
 
 function requireOverdueWritePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const actor = requirePrincipal(req, res);
-  if (!actor) return null;
-  const role = String(actor.role || '').toUpperCase();
-  if (role === 'ADMIN') return actor;
-  const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-  const hasPerm = permissions.some((p) => OVERDUE_WRITE_PERMS.has(p));
-  if (!hasPerm && !OVERDUE_WRITE_ROLES.has(role)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return actor;
+  return requireAnyPermission(req, res, OVERDUE_WRITE_PERMS, OVERDUE_WRITE_ROLES);
 }
 
 function actorFrom(principalItem: AuthenticatedPrincipal): OverdueActor {

@@ -14,6 +14,7 @@ import type {
 } from '../domain/operations/types';
 import { AuditAction } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
+import { hasPermission } from './permissionEnforcement';
 
 export class OperationalValidationError extends Error {}
 export class OperationalNotFoundError extends Error {}
@@ -58,8 +59,7 @@ export interface TaskTransitionInput {
   assignedUserId?: string;
 }
 
-const READ_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
+const READ_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY'] as const;
 const TASK_CATEGORIES = new Set<TaskCategory>(['DOCUMENT','INSURANCE','TRACKER','MAINTENANCE','FINE','CONTRACT','RETURN','INCIDENT','DATA_QUALITY','CLOSING_DAILY','CLOSING_MONTHLY','SLA','OPERATIONAL_GENERAL']);
 const TASK_PRIORITIES = new Set<TaskPriority>(['P0','P1','P2','P3']);
 const TASK_SEVERITIES = new Set<TaskSeverity>(['CRITICAL','HIGH','MEDIUM','LOW']);
@@ -131,18 +131,13 @@ function fingerprint(input: CreateOperationalIncidentInput): string {
   ].join('|')).digest('hex');
 }
 function assertRead(principal: AuthenticatedPrincipal): void {
-  const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!principal.userId || !principal.companyId || (!READ_ROLES.has(role) && !permissions.includes('*') && !permissions.includes('OPERATIONS_READ'))) {
+  if (!principal.userId || !principal.companyId || !hasPermission(principal, 'operations.read', READ_ROLES)) {
     throw new OperationalForbiddenError('Acesso negado: operações sem permissão de leitura');
   }
 }
 function assertWrite(principal: AuthenticatedPrincipal): void {
   assertRead(principal);
-  const role = String(principal.role || '').toUpperCase();
-  if (role === 'ADMIN') return;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!permissions.includes('*') && !permissions.includes('OPERATIONS_WRITE')) {
+  if (!hasPermission(principal, 'operations.write')) {
     throw new OperationalForbiddenError('Acesso negado: operações sem permissão de escrita');
   }
 }
