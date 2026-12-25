@@ -286,11 +286,37 @@ export async function getVehicleDetailsSummary(
     const hasPendingTickets = trafficTickets.some((t: any) => t.responsibility === 'DRIVER' && !t.driverIndicatedAt && ['PENDING_IDENTIFICATION', 'IDENTIFIED'].includes(t.status));
     const isCrlvOutdated = Boolean(vehicle.crlvExerciseYear && vehicle.crlvExerciseYear < currentYear);
 
+    const plateDigits = String(vehicle.plate || '').replace(/\D/g, '');
+    const plateLastDigit = plateDigits.length > 0 ? Number(plateDigits[plateDigits.length - 1]) : null;
+    const vehicleUf = String(vehicle.registrationState || 'SP').toUpperCase();
+    let isTaxDueSoonOrOverdue = false;
+    if (plateLastDigit !== null && !Number.isNaN(plateLastDigit)) {
+      const limitDate = new Date();
+      limitDate.setDate(limitDate.getDate() + 30);
+      const limitStr = limitDate.toISOString().slice(0, 10);
+      const taxRows: any = await raw.execute(sql`
+        SELECT ipva_due_date, licensing_due_date
+        FROM vehicle_tax_calendar
+        WHERE company_id = ${companyId}
+          AND uf = ${vehicleUf}
+          AND plate_last_digit = ${plateLastDigit}
+          AND exercise_year = ${currentYear}
+        LIMIT 1
+      `);
+      const taxRow = taxRows.rows?.[0];
+      if (taxRow) {
+        const ipvaDue = taxRow.ipva_due_date ? String(taxRow.ipva_due_date).slice(0, 10) : '';
+        const licDue = taxRow.licensing_due_date ? String(taxRow.licensing_due_date).slice(0, 10) : '';
+        isTaxDueSoonOrOverdue = Boolean((ipvaDue && ipvaDue <= limitStr) || (licDue && licDue <= limitStr));
+      }
+    }
+
     const complianceAlerts = {
       isMaintenanceOverdue,
       isInsuranceExpired,
       hasPendingTickets,
       isCrlvOutdated,
+      isTaxDueSoonOrOverdue,
     };
 
     return {

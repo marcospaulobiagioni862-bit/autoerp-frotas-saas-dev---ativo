@@ -42,6 +42,7 @@ export interface VehicleDetailedSummary {
     isInsuranceExpired: boolean;
     hasPendingTickets: boolean;
     isCrlvOutdated: boolean;
+    isTaxDueSoonOrOverdue?: boolean;
   };
 }
 
