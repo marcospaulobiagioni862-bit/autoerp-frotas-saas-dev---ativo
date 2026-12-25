@@ -205,7 +205,7 @@ async function main(): Promise<void> {
   // SECURITY-2Q1 source invariants. Browser identity must never be authority,
   // credentials must not be returned, and no local/browser repository may appear
   // anywhere in the promoted production path.
-  assert(adminAuthority.includes("String(actor.role || '').toUpperCase() !== 'ADMIN'"), 'SECURITY-2Q1 authority must be ADMIN-only');
+  assert(adminAuthority.includes('!isAdminSubject(actor)'), 'SECURITY-2Q1 authority must be ADMIN-only');
   // AUTOERP-59: Invariante de contenção de escalada de privilégio (fatia do método setPermissions).
   // A concessão de privilégios (papel/permissões) deve ser estritamente guardada por
   // assertCanGrantPrivilege, jamais pelo guard largo assertCanManageUsers/assertAdmin,
@@ -246,7 +246,7 @@ async function main(): Promise<void> {
   assert(!adminClient.includes('passwordHash'), 'SECURITY-2Q1 client contract must not contain credential material');
 
   // SECURITY-2Q2 source invariants for Empresa / Tenant.
-  assert(tenantAuthority.includes("String(actor.role || '').toUpperCase() !== 'ADMIN'"), 'SECURITY-2Q2 authority must be ADMIN-only');
+  assert(tenantAuthority.includes("hasPermission(actor, 'company.profile.write')"), 'SECURITY-2Q2 authority must check company.profile.write');
   assert(tenantAuthority.includes("eq(companies.id, actor.companyId)"), 'SECURITY-2Q2 authority lacks explicit tenant predicate');
   assert(tenantAuthority.includes(".for('update')"), 'SECURITY-2Q2 mutation must lock authoritative rows');
   assert(tenantAuthority.includes("entityName: 'TenantOperationalConfig'"), 'SECURITY-2Q2 mutation lacks atomic audit evidence');

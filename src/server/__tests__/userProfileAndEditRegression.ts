@@ -146,6 +146,9 @@ async function runRegression(): Promise<void> {
       _isMock: true,
       execute: async (sqlText: any) => {
         const queryStr = String(sqlText?.queryChunks?.map((c: any) => c.value || c).join(' ') || sqlText?.strings?.join(' ') || sqlText || '');
+        if (queryStr.includes('user_permission_grants')) {
+          return { rows: [{ reg: null, exists: false }] };
+        }
         if (queryStr.includes('user_credentials') || queryStr.includes('to_regclass')) {
           return { rows: [{ reg: 'user_credentials', exists: true }] };
         }

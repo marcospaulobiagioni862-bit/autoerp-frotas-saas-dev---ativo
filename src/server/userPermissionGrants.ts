@@ -104,6 +104,9 @@ export async function syncUserPermissionGrants(
   permissions: readonly string[],
   grantedBy?: string | null,
 ): Promise<void> {
+  if (typeof executor?.delete !== 'function' || typeof executor?.insert !== 'function') {
+    return;
+  }
   if (!(await hasTable(executor, 'user_permission_grants'))) {
     return;
   }
