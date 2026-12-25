@@ -442,11 +442,13 @@ async function startServer() {
 
         const membership = memberRows[0];
         let targetRole: string | undefined = membership?.active ? membership.role : undefined;
-        let targetPermissions: string[] = membership?.active ? (membership.permissions || []) : [];
+        let targetPermissions: string[] | null = membership?.active
+          ? (Array.isArray(membership.permissions) ? membership.permissions : null)
+          : null;
 
         if (!targetRole && !membership && user.legacyCompanyId === resolvedCompany.id) {
           targetRole = user.legacyRole;
-          targetPermissions = Array.isArray(user.legacyPermissions) ? user.legacyPermissions : [];
+          targetPermissions = Array.isArray(user.legacyPermissions) ? user.legacyPermissions : null;
         }
 
         if (!targetRole) {
@@ -458,7 +460,7 @@ async function startServer() {
           db,
           resolvedCompany.id,
           user.id,
-          Array.isArray(targetPermissions) ? targetPermissions : []
+          targetPermissions
         );
         principal = {
           userId: user.id,
@@ -499,7 +501,7 @@ async function startServer() {
             activeMemberships.push({
               companyId: compRows[0].id,
               role: user.legacyRole || 'ADMIN',
-              permissions: Array.isArray(user.legacyPermissions) ? user.legacyPermissions : [],
+              permissions: Array.isArray(user.legacyPermissions) ? user.legacyPermissions : null,
               name: compRows[0].name,
               document: compRows[0].document,
               tradeName: compRows[0].tradeName,
@@ -529,7 +531,7 @@ async function startServer() {
           db,
           targetMembership.companyId,
           user.id,
-          Array.isArray(targetMembership.permissions) ? targetMembership.permissions : []
+          Array.isArray(targetMembership.permissions) ? targetMembership.permissions : null
         );
         principal = {
           userId: user.id,
@@ -693,7 +695,7 @@ async function startServer() {
             db,
             row.companyId,
             row.id,
-            Array.isArray(row.permissions) ? row.permissions : []
+            Array.isArray(row.permissions) ? row.permissions : null
           );
           return {
             id: row.id,

@@ -403,7 +403,7 @@ export class PostgresUserRepository extends PostgresBaseRepository<any> {
             this.tx,
             this.companyId,
             m.id,
-            Array.isArray(m.permissions) ? m.permissions : []
+            Array.isArray(m.permissions) ? m.permissions : null
           );
           return {
             ...m,
@@ -440,7 +440,7 @@ export class PostgresUserRepository extends PostgresBaseRepository<any> {
       this.tx,
       this.companyId,
       legacy.id,
-      Array.isArray(legacy.permissions) ? legacy.permissions : []
+      Array.isArray(legacy.permissions) ? legacy.permissions : null
     );
     return {
       ...legacy,

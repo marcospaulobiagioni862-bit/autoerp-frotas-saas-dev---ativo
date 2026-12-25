@@ -9,7 +9,9 @@ import { UnitOfWork } from '../../db/uow';
 import { registerAdminUserRoutes } from '../adminUserRoutes';
 import { authenticateBearerPrincipal, type AuthenticatedPrincipal } from '../auth';
 import { assertPermission, hasPermission, isAdminSubject, PermissionDeniedError } from '../permissionEnforcement';
-import { PERMISSIONS_CATALOG } from '../permissionsCatalog';
+import { PERMISSIONS_CATALOG, ROLE_COMPATIBILITY_GRANTS } from '../permissionsCatalog';
+import { loadUserPermissionGrants } from '../userPermissionGrants';
+import { renderHardenedSeedSql } from '../../../scripts/generatePermissionSeedSql';
 import { issueSessionToken } from '../session';
 
 const JWT_CFG = {
@@ -109,6 +111,11 @@ async function setupSchemaAndMigrations(): Promise<void> {
       ('ae31-oper-manage', 'ae31-co', 'Oper Manage Users', 'ae31-oper-manage@test.local', 'OPERATIONAL', true, ARRAY['MANAGE_USERS']),
       ('ae31-role-typo', 'ae31-co', 'Role Typo', 'ae31-typo@test.local', 'MANAGE_USERS', true, NULL),
       ('ae31-canary-empty', 'ae31-co', 'Canary Empty', 'ae31-canary@test.local', 'OPERATIONAL', true, ARRAY[]::text[]),
+      ('ae31-user-a-fleet', 'ae31-co', 'User A', 'ae31-usera@test.local', 'OPERATIONAL', true, ARRAY['FLEET_READ']),
+      ('ae31-debora-mgr', 'ae31-co', 'Debora Mgr', 'ae31-debora@test.local', 'MANAGER', true, ARRAY['VIEW_VEHICLE','VIEW_FINANCE','RECEIVABLE_MUTATE','PAYABLE_MUTATE']),
+      ('ae31-op-null', 'ae31-co', 'I4A Operational A', 'ae31-opnull@test.local', 'OPERATIONAL', true, NULL),
+      ('ae31-ro-null', 'ae31-co', 'I3 Readonly A', 'ae31-ronull@test.local', 'READONLY', true, NULL),
+      ('ae31-mgr-null', 'ae31-co', 'Manager Null', 'ae31-mgrnull@test.local', 'MANAGER', true, NULL),
       ('ae31-target', 'ae31-co', 'Target User', 'ae31-target@test.local', 'OPERATIONAL', true, ARRAY['VIEW_VEHICLE'])
     ON CONFLICT (id) DO UPDATE SET
       role = EXCLUDED.role,
@@ -124,6 +131,11 @@ async function setupSchemaAndMigrations(): Promise<void> {
       ('ae31-oper-manage', 'ae31-co', 'OPERATIONAL', ARRAY['MANAGE_USERS'], true),
       ('ae31-role-typo', 'ae31-co', 'MANAGE_USERS', NULL, true),
       ('ae31-canary-empty', 'ae31-co', 'OPERATIONAL', ARRAY[]::text[], true),
+      ('ae31-user-a-fleet', 'ae31-co', 'OPERATIONAL', ARRAY['FLEET_READ'], true),
+      ('ae31-debora-mgr', 'ae31-co', 'MANAGER', ARRAY['VIEW_VEHICLE','VIEW_FINANCE','RECEIVABLE_MUTATE','PAYABLE_MUTATE'], true),
+      ('ae31-op-null', 'ae31-co', 'OPERATIONAL', NULL, true),
+      ('ae31-ro-null', 'ae31-co', 'READONLY', NULL, true),
+      ('ae31-mgr-null', 'ae31-co', 'MANAGER', NULL, true),
       ('ae31-target', 'ae31-co', 'OPERATIONAL', ARRAY['VIEW_VEHICLE'], true)
     ON CONFLICT (user_id, company_id) DO UPDATE SET
       role = EXCLUDED.role,
@@ -134,6 +146,28 @@ async function setupSchemaAndMigrations(): Promise<void> {
   await execSqlStatements(m0098);
   await db.execute(sql`UPDATE users SET is_admin = true WHERE id = 'ae31-admin-flag'`);
   await db.execute(sql`UPDATE users SET is_admin = false WHERE id = 'ae31-admin-role-empty'`);
+
+  // Precedencia ANTES da 0101: mesmo com linhas migration_0098_seed vivas no banco,
+  // loadUserPermissionGrants NAO pode sobrescrever permissions explicita (inclusive [])
+  // nem confiar em seed 0098 para role desconhecido.
+  const preCanary = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-canary-empty', []);
+  assert.deepEqual(preCanary, [], 'Pre-0101: canary com permissions=[] nao pode herdar grants do 0098');
+  const preUserA = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-user-a-fleet', ['FLEET_READ']);
+  assert.deepEqual(preUserA, ['FLEET_READ'], 'Pre-0101: User A deve manter apenas FLEET_READ');
+  assert.equal(
+    hasPermission({ role: 'OPERATIONAL', isAdmin: false, permissions: preUserA }, 'vehicles.write'),
+    false,
+    'Pre-0101: User A com FLEET_READ nao pode ganhar vehicles.write do seed 0098'
+  );
+  const preDebora = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-debora-mgr', ['VIEW_VEHICLE', 'VIEW_FINANCE']);
+  assert.equal(
+    hasPermission({ role: 'MANAGER', isAdmin: false, permissions: preDebora }, 'financial.reversal'),
+    false,
+    'Pre-0101: Debora sem estorno explicito nao pode ganhar financial.reversal do seed 0098'
+  );
+  const preTypo = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-role-typo', null);
+  assert.deepEqual(preTypo, [], 'Pre-0101: role desconhecido com permissions=null nao pode receber leitura do 0098');
+
   await execSqlStatements(m0101);
 }
 
@@ -163,11 +197,37 @@ async function run(): Promise<void> {
   assert.equal(hasPermission({ role: 'READONLY', isAdmin: false, permissions: ['financial.reversal'] }, 'financial.reversal'), true, 'Grant explícito deve conceder acesso');
   assert.throws(() => assertPermission({ role: 'READONLY', isAdmin: false, permissions: [] }, 'admin.users.write'), PermissionDeniedError);
 
-  // 4. Hardening da migration 0101: role desconhecido e canary vazio têm 0 grants
+  // 4. Hardening da migration 0101 + fonte unica de verdade TS <-> SQL
+  const sqlOnDisk = readFileSync(join(process.cwd(), 'drizzle/0101_harden_user_permission_grants_seed.sql'), 'utf8');
+  assert.equal(sqlOnDisk, renderHardenedSeedSql(), '0101 SQL deve bater exatamente com o gerador de permissionsCatalog.ts');
+
+  const seed0098Leftovers = rowsOf(await db.execute(sql`SELECT count(*)::int AS cnt FROM user_permission_grants WHERE granted_by = 'migration_0098_seed'`));
+  assert.equal(seed0098Leftovers[0]?.cnt, 0, 'Migration 0101 deve remover todas as linhas migration_0098_seed');
+
   const typoGrants = rowsOf(await db.execute(sql`SELECT permission FROM user_permission_grants WHERE user_id = 'ae31-role-typo'`));
   assert.equal(typoGrants.length, 0, 'Migration 0101 deve remover grants permissivos do ramo ELSE para role desconhecido');
   const canaryGrants = rowsOf(await db.execute(sql`SELECT permission FROM user_permission_grants WHERE user_id = 'ae31-canary-empty'`));
   assert.equal(canaryGrants.length, 0, 'Migration 0101 deve preservar 0 grants para usuário com permissions=[]');
+
+  const opNullGrants = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-op-null', null);
+  assert.deepEqual(
+    opNullGrants.sort(),
+    [...ROLE_COMPATIBILITY_GRANTS.OPERATIONAL].sort(),
+    'OPERATIONAL com permissions=null apos 0101 deve receber exatamente ROLE_COMPATIBILITY_GRANTS.OPERATIONAL'
+  );
+  const roNullGrants = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-ro-null', null);
+  assert.deepEqual(
+    roNullGrants.sort(),
+    [...ROLE_COMPATIBILITY_GRANTS.READONLY].sort(),
+    'READONLY com permissions=null apos 0101 deve receber exatamente ROLE_COMPATIBILITY_GRANTS.READONLY'
+  );
+  const mgrNullGrants = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-mgr-null', null);
+  assert.equal(mgrNullGrants.includes('vehicles.delete'), false, 'MANAGER sem explicitos nao pode receber vehicles.delete');
+
+  const userAPost = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-user-a-fleet', ['FLEET_READ']);
+  assert.deepEqual(userAPost, ['FLEET_READ'], 'User A apos 0101 deve manter apenas FLEET_READ');
+  const deboraPost = await loadUserPermissionGrants(db, 'ae31-co', 'ae31-debora-mgr', ['VIEW_VEHICLE', 'VIEW_FINANCE', 'RECEIVABLE_MUTATE', 'PAYABLE_MUTATE']);
+  assert.equal(deboraPost.includes('financial.reversal'), false, 'Debora apos 0101 nao pode receber financial.reversal');
 
   // 5. Servidor Express REAL com JWT + PostgresUserRepository.findById (isAdmin + user_permission_grants)
   const app = express();

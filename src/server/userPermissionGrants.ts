@@ -33,22 +33,28 @@ export async function readUserIsAdminFlag(executor: any, userId: string): Promis
   return row?.is_admin === true;
 }
 
+const SEED_GRANTED_BY_REGEX = /^migration_\d{4}_seed$/;
+
 export async function loadUserPermissionGrants(
   executor: any,
   companyId: string,
   userId: string,
   fallbackPermissions?: readonly string[] | null,
 ): Promise<string[]> {
-  const fallback = Array.isArray(fallbackPermissions)
+  const hasExplicitFallback = Array.isArray(fallbackPermissions);
+  const explicitFallback = hasExplicitFallback
     ? Array.from(new Set(fallbackPermissions.map((p) => String(p).trim()).filter(Boolean)))
     : [];
 
   if (!(await hasTable(executor, 'user_permission_grants'))) {
-    return fallback;
+    return explicitFallback;
   }
 
-  const rows = await executor
-    .select({ permission: userPermissionGrants.permission })
+  const rows: Array<{ permission: string; grantedBy: string | null }> = await executor
+    .select({
+      permission: userPermissionGrants.permission,
+      grantedBy: userPermissionGrants.grantedBy,
+    })
     .from(userPermissionGrants)
     .where(
       and(
@@ -57,17 +63,38 @@ export async function loadUserPermissionGrants(
       )
     );
 
-  if (rows.length > 0) {
-    return Array.from(
+  const cleanPerms = (items: Array<{ permission: string }>) =>
+    Array.from(
       new Set(
-        rows
-          .map((r: { permission: string }) => String(r.permission || '').trim())
+        items
+          .map((r) => String(r.permission || '').trim())
           .filter(Boolean)
       )
     );
+
+  // Grants explicitamente atribuídos por administradores prevalecem sobre qualquer seed.
+  const adminGrantedRows = rows.filter(
+    (r) => !SEED_GRANTED_BY_REGEX.test(String(r.grantedBy || ''))
+  );
+  if (adminGrantedRows.length > 0) {
+    return cleanPerms(adminGrantedRows);
   }
 
-  return fallback;
+  // Usuário com array explícito na coluna legada (inclusive [] -> fail-closed):
+  // linhas de seed de migration (ex.: migration_0098_seed) nunca podem sobrescrevê-lo.
+  if (hasExplicitFallback) {
+    return explicitFallback;
+  }
+
+  // Usuário legado com permissions IS NULL: aceitar apenas seed endurecido (nunca 0098).
+  const hardenedRows = rows.filter(
+    (r) => String(r.grantedBy || '') !== 'migration_0098_seed'
+  );
+  if (hardenedRows.length > 0) {
+    return cleanPerms(hardenedRows);
+  }
+
+  return [];
 }
 
 export async function syncUserPermissionGrants(
