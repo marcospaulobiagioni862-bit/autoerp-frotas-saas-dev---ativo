@@ -1162,4 +1162,18 @@ jobs:
           npx tsx src/server/__tests__/authTestRunner.ts
           npx tsx src/server/__tests__/sessionLoginTestRunner.ts
 
+  autoerp-pr-gates:
+    name: AutoERP PR Gates
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [validate-fast, integration]
+    steps:
+      - name: Check upstream gate results
+        run: |
+          if [ "${{ needs.validate-fast.result }}" != "success" ] || [ "${{ needs.integration.result }}" != "success" ]; then
+            echo "Upstream gates failed: validate-fast=${{ needs.validate-fast.result }}, integration=${{ needs.integration.result }}"
+            exit 1
+          fi
+          echo "All upstream gates succeeded."
+
 
