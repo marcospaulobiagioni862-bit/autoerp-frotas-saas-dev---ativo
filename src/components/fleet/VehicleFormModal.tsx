@@ -12,6 +12,7 @@ import { Select } from '../ui/Select';
 import { Button } from '../ui/Button';
 import { CurrencyInput } from '../ui/CurrencyInput';
 import { AlertCircle } from 'lucide-react';
+import { VEHICLE_OWNER_TYPE_OPTIONS } from './vehicleOwnershipPresentation';
 
 interface VehicleFormModalProps {
  isOpen: boolean;
@@ -432,12 +433,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
  handleChange('financialRestriction', 'NONE');
  }
  }}
- options={[
- { value: 'COMPANY', label: 'Próprio da Empresa' },
- { value: 'FINANCED_LEASING', label: 'Financiado / Leasing (Banco)' },
- { value: 'PARTNER', label: 'Veículo de Sócio (Pessoa Física)' },
- { value: 'THIRD_PARTY', label: 'Terceiro (Sublocação / Cessão)' },
- ]}
+ options={VEHICLE_OWNER_TYPE_OPTIONS}
  />
  <Input
  label="Nome do Proprietário no CRLV"

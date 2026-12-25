@@ -19,6 +19,11 @@ import {
  vehicleStatusBadgeVariant,
  vehicleStatusLabel,
 } from './vehicleStatusPresentation';
+import {
+ VEHICLE_OWNER_FILTER_OPTIONS,
+ vehicleOwnerTypeBadgeClassName,
+ vehicleOwnerTypeLabel,
+} from './vehicleOwnershipPresentation';
 
 const VehicleFormModal=lazy(()=>import('./VehicleFormModal').then(module=>({default:module.VehicleFormModal})));
 const VehicleDetailsModal=lazy(()=>import('./VehicleDetailsModal').then(module=>({default:module.VehicleDetailsModal})));
@@ -213,18 +218,12 @@ export const FleetManagement: React.FC = () => {
  <div className="w-52 shrink-0">
  <Select aria-label="Filtrar por categoria" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} options={[{ value: 'ALL', label: 'Todas as categorias' }, ...VEHICLE_CATEGORIES.map((category) => ({ value: category, label: category }))]}/>
  </div>
- <div className="w-48 shrink-0">
+ <div className="w-56 shrink-0">
  <Select
  aria-label="Filtrar por titularidade"
  value={ownershipFilter}
  onChange={(event) => setOwnershipFilter(event.target.value)}
- options={[
- { value: 'ALL', label: 'Todas titularidades' },
- { value: 'PROPRIO', label: 'Próprio (CNPJ)' },
- { value: 'LEASING', label: 'Leasing / Financiado' },
- { value: 'SOCIO', label: 'Sócio (CPF)' },
- { value: 'TERCEIRO', label: 'Terceiro' },
- ]}
+ options={VEHICLE_OWNER_FILTER_OPTIONS}
  />
  </div>
  <div className="w-44 shrink-0">
@@ -267,16 +266,8 @@ export const FleetManagement: React.FC = () => {
  <p className="text-xs text-graphite-500">Ano: {vehicle.yearFabrication}/{vehicle.yearModel} • Cor: {vehicle.color} • {vehicle.fuelType}</p>
  
  <div className="mt-2 flex flex-wrap items-center gap-1.5">
- <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${
- vehicle.ownerType === 'PROPRIO' ? 'bg-graphite-100 text-graphite-700 border-graphite-200 dark:bg-graphite-800 dark:text-graphite-300 dark:border-graphite-700' :
- vehicle.ownerType === 'SOCIO' ? 'bg-surface-sunken text-fg-secondary border-border dark:text-fg-secondary dark:border-border' :
- vehicle.ownerType === 'LEASING' ? 'bg-warning-bg text-warning-text border-warning-border ' :
- 'bg-info-bg text-info-text border-info-border '
- }`}>
- {vehicle.ownerType === 'PROPRIO' ? 'Próprio (CNPJ)' :
- vehicle.ownerType === 'SOCIO' ? 'Sócio (CPF)' :
- vehicle.ownerType === 'LEASING' ? 'Leasing / Banco' :
- vehicle.ownerType === 'TERCEIRO' ? 'Terceiro' : 'Titularidade n/d'}
+ <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${vehicleOwnerTypeBadgeClassName(vehicle.ownerType)}`}>
+ {vehicleOwnerTypeLabel(vehicle.ownerType)}
  </span>
 
  {vehicle.sneCoverageStatus === 'COBERTO_CNPJ' && (

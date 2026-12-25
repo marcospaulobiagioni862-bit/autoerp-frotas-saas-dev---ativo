@@ -21,6 +21,7 @@ import { formatCurrencyBRL } from '../../shared/utils/currency';
 import type { VehicleOwnershipHistory } from '../../types/entities';
 import { VehicleStatus } from '../../types/enums';
 import { vehicleManualStatusOptions, vehicleStatusLabel } from './vehicleStatusPresentation';
+import { vehicleOwnerTypeLabel } from './vehicleOwnershipPresentation';
 import { vehicleContractStartDate, vehicleContractStatus, vehicleDisplayName } from './vehicleDetailsPresentation';
 
 const VEHICLE_AUDIT_FIELD_LABELS:Record<string,string>={
@@ -129,7 +130,7 @@ export const VehicleDetailsModal:React.FC<VehicleDetailsModalProps>=({isOpen,onC
  </div>
  </div>
  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
- <div><span className="text-graphite-400 block text-[11px]">Tipo de Titular</span><strong className="text-graphite-800 dark:text-graphite-200">{vehicle.ownerType === 'COMPANY' ? 'Próprio da Empresa' : vehicle.ownerType === 'FINANCED_LEASING' ? 'Financiado / Leasing (Banco)' : vehicle.ownerType === 'PARTNER' ? 'Veículo de Sócio (PF)' : 'Terceiro (Sublocação)'}</strong></div>
+ <div><span className="text-graphite-400 block text-[11px]">Tipo de Titular</span><strong className="text-graphite-800 dark:text-graphite-200">{vehicleOwnerTypeLabel(vehicle.ownerType)}</strong></div>
  <div><span className="text-graphite-400 block text-[11px]">Proprietário no CRLV</span><strong className="text-graphite-800 dark:text-graphite-200">{vehicle.ownerName || 'TRIFLEX'}</strong></div>
  <div><span className="text-graphite-400 block text-[11px]">CPF / CNPJ do Titular</span><strong className="font-mono text-graphite-800 dark:text-graphite-200">{vehicle.ownerDocument || '—'}</strong></div>
  </div>
@@ -170,7 +171,7 @@ export const VehicleDetailsModal:React.FC<VehicleDetailsModalProps>=({isOpen,onC
  </div>
  <div className="mt-1 flex flex-wrap gap-4 text-[11px] text-graphite-600 dark:text-graphite-400">
  {h.ownerDocument&&<span>Doc: <span className="font-mono">{h.ownerDocument}</span></span>}
- <span>Tipo: {h.ownerType}</span>
+ <span>Tipo: {vehicleOwnerTypeLabel(h.ownerType)}</span>
  {h.financialRestriction&&h.financialRestriction!=='NONE'&&<span>Gravame: {h.financialRestriction}</span>}
  {h.reason&&<span>Motivo: <strong>{h.reason}</strong></span>}
  </div>
