@@ -719,6 +719,15 @@ jobs:
       - name: TypeScript gate
         run: npm run lint
 
+      - name: ESLint 4-defect and React Hooks config regression (AUTOERP-43)
+        run: npm run test:eslint-config
+
+      - name: Request cache deduplication and 401/logout invalidation (AUTOERP-85)
+        run: npm run test:request-cache
+
+      - name: Document center three perspectives, expiration and pagination (PH-060)
+        run: npm run test:document-center-three-perspectives
+
       # AUTOERP-92. Este teste existia e estava vermelho ha dias sem ninguem ver, porque
       # nao tinha step na CI. No intervalo, dois modais novos (AUTOERP-88/89) nasceram com
       # o mesmo bypass de fechamento, e cinco modais financeiros ficaram com a guarda
