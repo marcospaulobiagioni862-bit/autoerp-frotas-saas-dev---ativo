@@ -16,10 +16,14 @@ import {
 import { DocumentAiQueueService } from './documentAiQueue';
 import { MaintenancePlanTemplateAuthority } from './maintenancePlanTemplateAuthority';
 import { findVehicleIdentityConflict, vehicleIdentityConflictMessage } from './vehicleIdentityGuard';
+import { requirePermission } from './permissionEnforcement';
 
 type Action = 'VIEW_VEHICLE' | 'CREATE_VEHICLE' | 'PROCESS_DOCUMENT_AI';
-const ROLES = new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','OPERATIONAL','READONLY']);
-const WRITE_ROLES = new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL']);
+const INTAKE_PERMISSION_MAP: Record<Action, string> = {
+  VIEW_VEHICLE: 'vehicles.read',
+  CREATE_VEHICLE: 'vehicles.write',
+  PROCESS_DOCUMENT_AI: 'documents.write',
+};
 const DOCUMENT_TYPES = new Set(['CRLV','CRV','ATPV_E']);
 const VEHICLE_CATEGORY_VALUES = new Set<string>(VEHICLE_CATEGORIES);
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -31,19 +35,8 @@ class ValidationError extends Error {}
 class NotFoundError extends Error {}
 class ConflictError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
 function requirePrincipal(req: Request, res: Response, action: Action): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) { res.status(401).json({ error: 'Unauthorized: Authentication required' }); return null; }
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId || !ROLES.has(role)) { res.status(403).json({ error: 'Forbidden' }); return null; }
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes(action)) return principal;
-  res.status(403).json({ error: 'Forbidden' });
-  return null;
+  return requirePermission(req, res, INTAKE_PERMISSION_MAP[action]);
 }
 function documentType(value: unknown): string {
   const normalized = typeof value === 'string' ? value.trim().toUpperCase().replace(/[-/ ]/g, '_') : '';

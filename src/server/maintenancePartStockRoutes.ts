@@ -2,15 +2,12 @@ import type { Express, Request, Response } from 'express';
 import type { AuthenticatedPrincipal } from './auth';
 import { MaintenancePartStockAuthority, type PartStockManualMovementType } from './maintenancePartStockAuthority';
 import { MaintenanceConflictError, MaintenanceNotFoundError, MaintenanceValidationError } from './maintenanceAuthority';
+import { requirePermission } from './permissionEnforcement';
 
-type MutableRequest=Request&{principal?:AuthenticatedPrincipal};
-const READ=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL','READONLY']);
-const WRITE=new Set(['ADMIN','MANAGER','OPERATIONAL']);
+const READ=['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL','READONLY'] as const;
+const WRITE=['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL'] as const;
 function actor(req:Request,res:Response,write:boolean):AuthenticatedPrincipal|null{
-  const p=(req as MutableRequest).principal;if(!p){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
-  const role=String(p.role||'').toUpperCase(),permissions=Array.isArray(p.permissions)?p.permissions:[];
-  const ok=permissions.includes('*')||permissions.includes(write?'MUTATE_MAINTENANCE':'VIEW_MAINTENANCE')||(write?WRITE:READ).has(role);
-  if(!ok){res.status(403).json({error:'Forbidden'});return null;}return p;
+  return requirePermission(req,res,write?'maintenance.write':'maintenance.read',write?WRITE:READ);
 }
 function send(res:Response,error:unknown):void{
   if(error instanceof MaintenanceValidationError){res.status(400).json({error:'Invalid maintenance request'});return;}

@@ -11,35 +11,15 @@ import {
   parseVehicleCrlvSelectedFields,
   VehicleCrlvApplyValidationError,
 } from './vehicleCrlvApplyAuthority';
+import { requirePermission } from './permissionEnforcement';
 
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
 const CRLV_MIME_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 
 class VehicleCrlvNotFoundError extends Error {}
 class VehicleCrlvConflictError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
 function requireEditPrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes('EDIT_VEHICLE')) {
-    return principal;
-  }
-  res.status(403).json({ error: 'Forbidden' });
-  return null;
+  return requirePermission(req, res, 'vehicles.write');
 }
 
 function parseBody(value: unknown): { extractionId: string; fields: unknown } {

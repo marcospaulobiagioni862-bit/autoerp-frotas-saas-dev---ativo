@@ -6,9 +6,8 @@ import { recordVehicleKm, VehicleKmError } from './vehicleKmAuthority';
 import { vehicleInspections } from '../db/schema';
 import { AuditAction, VehicleStatus } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
+import { requirePermission } from './permissionEnforcement';
 
-const ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','OPERATIONAL','READONLY']);
-const WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL']);
 const TYPES=new Set(['ENTRY','EXIT']);
 const CHECKLIST_KEYS=[
   'keyMain','keySpare','crlvPrinted','phoneHolder','jack','triangle',
@@ -26,25 +25,8 @@ class ValidationError extends Error{}
 class NotFoundError extends Error{}
 class ForbiddenError extends Error{}
 
-function principalFrom(req:Request):AuthenticatedPrincipal|undefined{
-  return (req as Request&{principal?:AuthenticatedPrincipal}).principal;
-}
 function requirePrincipal(req:Request,res:Response,write=false):AuthenticatedPrincipal|null{
-  const principal=principalFrom(req);
-  if(!principal){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
-  const role=String(principal.role||'').toUpperCase();
-  if(!principal.userId||!principal.companyId||!ROLES.has(role)){
-    res.status(403).json({error:'Forbidden'});return null;
-  }
-  if(role==='ADMIN') return principal;
-  const permissions=Array.isArray(principal.permissions)?principal.permissions:[];
-  if(permissions.includes('*')) return principal;
-  if(write){
-    if(!permissions.includes('CREATE_INSPECTION')){res.status(403).json({error:'Forbidden'});return null;}
-  }else{
-    if(!permissions.includes('VIEW_INSPECTION')){res.status(403).json({error:'Forbidden'});return null;}
-  }
-  return principal;
+  return requirePermission(req,res,write?'inspections.write':'inspections.read');
 }
 function checklist(value:unknown):Record<string,boolean>{
   if(value===undefined||value===null) return Object.fromEntries(CHECKLIST_KEYS.map(k=>[k,false]));

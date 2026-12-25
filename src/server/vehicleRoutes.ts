@@ -23,44 +23,28 @@ import { registerCompanyProfileRoutes } from './companyProfileRoutes';
 import { MaintenancePlanTemplateAuthority } from './maintenancePlanTemplateAuthority';
 import { findVehicleIdentityConflict, normalizeVehicleIdentity, vehicleIdentityConflictMessage } from './vehicleIdentityGuard';
 import { getVehicleDetailsSummary, VehicleDetailsNotFoundError } from './vehicleDetailsAuthority';
+import { requirePermission } from './permissionEnforcement';
 
 type VehicleAction = 'VIEW_VEHICLE' | 'CREATE_VEHICLE' | 'EDIT_VEHICLE' | 'CHANGE_VEHICLE_STATUS' | 'RECORD_VEHICLE_KM' | 'RECORD_KM' | 'ARCHIVE_VEHICLE' | 'DELETE_VEHICLE';
 
-const CANONICAL_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const DEFAULT_WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
+const VEHICLE_PERMISSION_MAP: Record<VehicleAction, string> = {
+  VIEW_VEHICLE: 'vehicles.read',
+  CREATE_VEHICLE: 'vehicles.write',
+  EDIT_VEHICLE: 'vehicles.write',
+  CHANGE_VEHICLE_STATUS: 'vehicles.change_status',
+  RECORD_VEHICLE_KM: 'vehicles.record_km',
+  RECORD_KM: 'vehicles.record_km',
+  ARCHIVE_VEHICLE: 'vehicles.archive',
+  DELETE_VEHICLE: 'vehicles.delete',
+};
 const VEHICLE_CATEGORY_VALUES = new Set<string>(VEHICLE_CATEGORIES);
 
 class VehicleValidationError extends Error {}
 class VehicleConflictError extends Error {}
 class VehicleNotFoundError extends Error {}
 
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
-
-function hasVehiclePermission(principal: AuthenticatedPrincipal, action: VehicleAction): boolean {
-  const role = String(principal.role || '').toUpperCase();
-  if (!principal.userId || !principal.companyId || !CANONICAL_ROLES.has(role)) return false;
-  if (role === 'ADMIN') return true;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*')) return true;
-  if (action === 'RECORD_VEHICLE_KM' || action === 'RECORD_KM') {
-    return permissions.includes('RECORD_KM') || permissions.includes('RECORD_VEHICLE_KM');
-  }
-  return permissions.includes(action);
-}
-
 function requireVehiclePrincipal(req: Request, res: Response, action: VehicleAction): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  if (!hasVehiclePermission(principal, action)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, VEHICLE_PERMISSION_MAP[action]);
 }
 
 function normalizePlate(value: unknown): string {

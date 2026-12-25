@@ -3,23 +3,10 @@ import { sql } from 'drizzle-orm';
 import { UnitOfWork } from '../db/uow';
 import type { AuthenticatedPrincipal } from './auth';
 import { MaintenancePlanTemplateAuthority, MaintenanceTemplateNotFoundError } from './maintenancePlanTemplateAuthority';
-
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL']);
+import { requirePermission } from './permissionEnforcement';
 
 function principal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const item = (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-  if (!item) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(item.role || '').toUpperCase();
-  if (role === 'ADMIN') return item;
-  const permissions = Array.isArray(item.permissions) ? item.permissions : [];
-  if (!permissions.includes('*') && !permissions.includes('MUTATE_MAINTENANCE')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return item;
+  return requirePermission(req, res, 'maintenance.write');
 }
 
 function requestScope(body: unknown): { vehicleId: string; templateId?: string } {

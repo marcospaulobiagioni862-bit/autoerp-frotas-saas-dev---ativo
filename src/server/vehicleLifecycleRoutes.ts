@@ -5,6 +5,7 @@ import { UnitOfWork } from '../db/uow';
 import { canManuallyTransitionVehicleStatus } from '../domain/fleet/vehicleStatusPolicy';
 import { AuditAction, VehicleStatus } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
+import { requirePermission } from './permissionEnforcement';
 
 type VehicleLifecycleAction = 'SOLD' | 'ARCHIVED' | 'RESTORED';
 
@@ -12,58 +13,18 @@ class VehicleLifecycleValidationError extends Error {}
 class VehicleLifecycleConflictError extends Error {}
 class VehicleLifecycleNotFoundError extends Error {}
 
-const READ_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY']);
-const WRITE_ROLES = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL']);
-
-function principalFrom(req: Request): AuthenticatedPrincipal | undefined {
-  return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-}
+const READ_ROLES = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'OPERATIONAL', 'READONLY'] as const;
 
 function requireReadPrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal?.userId || !principal.companyId) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!READ_ROLES.has(role) && !permissions.includes('*') && !permissions.includes('VIEW_VEHICLE')) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, 'vehicles.read', READ_ROLES);
 }
 
 function requireWritePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal?.userId || !principal.companyId) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(principal.role || '').toUpperCase();
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes('CHANGE_VEHICLE_STATUS')) {
-    return principal;
-  }
-  res.status(403).json({ error: 'Forbidden' });
-  return null;
+  return requirePermission(req, res, 'vehicles.change_status');
 }
 
 function requireArchivePrincipal(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const principal = principalFrom(req);
-  if (!principal?.userId || !principal.companyId) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(principal.role || '').toUpperCase();
-  if (role === 'ADMIN') return principal;
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (permissions.includes('*') || permissions.includes('ARCHIVE_VEHICLE')) {
-    return principal;
-  }
-  res.status(403).json({ error: 'Forbidden' });
-  return null;
+  return requirePermission(req, res, 'vehicles.archive');
 }
 
 function requiredText(value: unknown, field: string): string {

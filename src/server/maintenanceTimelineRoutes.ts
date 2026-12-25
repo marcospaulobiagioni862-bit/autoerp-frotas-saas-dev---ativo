@@ -10,30 +10,18 @@ import {
   MaintenanceTimelineAuthorityService,
   type MaintenanceTimelineEventType,
 } from './maintenanceTimelineAuthority';
+import { requirePermission } from './permissionEnforcement';
 
 type Action = 'VIEW_MAINTENANCE' | 'MUTATE_MAINTENANCE';
-const READ = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER', 'OPERATIONAL', 'READONLY']);
-const WRITE = new Set(['ADMIN', 'MANAGER', 'OPERATIONAL']);
+const READ = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'FINANCIAL', 'FINANCIAL_MANAGER', 'OPERATIONAL', 'READONLY'] as const;
+const WRITE = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL'] as const;
 const PROTECTED = new Set([
   'companyId', 'company_id', 'userId', 'actorUserId', 'actor_user_id', 'actorName', 'actor_name',
   'occurredAt', 'occurred_at', 'createdAt', 'created_at', 'workOrderId', 'work_order_id',
 ]);
 
 function actor(req: Request, res: Response, action: Action): AuthenticatedPrincipal | null {
-  const principal = (req as Request & { principal?: AuthenticatedPrincipal }).principal;
-  if (!principal) {
-    res.status(401).json({ error: 'Unauthorized: Authentication required' });
-    return null;
-  }
-  const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  const ok = permissions.includes('*') || permissions.includes(action) ||
-    (action === 'VIEW_MAINTENANCE' ? READ.has(role) : WRITE.has(role));
-  if (!ok) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, action === 'VIEW_MAINTENANCE' ? 'maintenance.read' : 'maintenance.write', action === 'VIEW_MAINTENANCE' ? READ : WRITE);
 }
 
 function rejectProtected(body: unknown): void {

@@ -4,20 +4,12 @@ import {
   TrackerAuthorityService, TrackerConflictError, TrackerNotFoundError, TrackerValidationError,
   type CreateTrackerInput, type UpdateTrackerInput,
 } from './trackerAuthority';
+import { requirePermission } from './permissionEnforcement';
 
 type TrackerAction='VIEW_TRACKER'|'MUTATE_TRACKER';
-const READ_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL','READONLY']);
-const WRITE_ROLES=new Set(['ADMIN','MANAGER','OPERATIONAL']);
 const FORBIDDEN=new Set(['companyId','userId','userName','role','status','recurringRuleId','createdBy','lastGeneratedReference','nextGenerationDate','active','createdAt','updatedAt','lastPing']);
-function principal(req:Request):AuthenticatedPrincipal|undefined{return (req as Request&{principal?:AuthenticatedPrincipal}).principal;}
 function requirePrincipal(req:Request,res:Response,action:TrackerAction):AuthenticatedPrincipal|null{
-  const actor=principal(req); if(!actor){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}
-  const role=String(actor.role||'').toUpperCase();
-  if(role==='ADMIN') return actor;
-  const permissions=Array.isArray(actor.permissions)?actor.permissions:[];
-  if(permissions.includes('*')||permissions.includes(action)) return actor;
-  res.status(403).json({error:'Forbidden'});
-  return null;
+  return requirePermission(req,res,action==='VIEW_TRACKER'?'trackers.read':'trackers.write');
 }
 function rejectProtected(body:unknown):void{
   if(!body||typeof body!=='object'||Array.isArray(body))throw new TrackerValidationError('Invalid payload');

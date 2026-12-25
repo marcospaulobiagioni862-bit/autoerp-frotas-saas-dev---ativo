@@ -3,20 +3,12 @@ import type { AuthenticatedPrincipal } from './auth';
 import { MaintenanceArchiveAuthority } from './maintenanceArchiveAuthority';
 import { registerMaintenancePartStockRoutes } from './maintenancePartStockRoutes';
 import { MaintenanceConflictError, MaintenanceNotFoundError, MaintenanceValidationError } from './maintenanceAuthority';
+import { requirePermission } from './permissionEnforcement';
 
-type MutableRequest = Request & { principal?: AuthenticatedPrincipal };
-const WRITE = new Set(['ADMIN','MANAGER','OPERATIONAL']);
+const WRITE = ['ADMIN', 'MANAGER', 'OPERATIONAL_MANAGER', 'OPERATIONAL'] as const;
 
 function actor(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const principal = (req as MutableRequest).principal;
-  if (!principal) { res.status(401).json({ error: 'Unauthorized: Authentication required' }); return null; }
-  const role = String(principal.role || '').toUpperCase();
-  const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
-  if (!(permissions.includes('*') || permissions.includes('MUTATE_MAINTENANCE') || WRITE.has(role))) {
-    res.status(403).json({ error: 'Forbidden' });
-    return null;
-  }
-  return principal;
+  return requirePermission(req, res, 'maintenance.write', WRITE);
 }
 
 function send(res: Response, error: unknown): void {

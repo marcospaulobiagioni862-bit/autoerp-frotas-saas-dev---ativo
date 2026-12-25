@@ -8,11 +8,12 @@ import { SanitizedTelemetryLocationAuthority } from './sanitizedTelemetryLocatio
 import { TelemetryMovementAdvisoryAuthority } from './telemetryMovementAdvisoryAuthority';
 import { TelemetryFleetScorecardAuthority } from './telemetryFleetScorecardAuthority';
 import { TelemetryWebhookAuthenticationError,TelemetryWebhookAuthority,TelemetryWebhookReplayError } from './telemetryWebhookAuth';
+import { requirePermission } from './permissionEnforcement';
 type Action='VIEW_TELEMETRY'|'INGEST_TELEMETRY'|'REVIEW_TELEMETRY';
-const readRoles=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL','READONLY']);
-const writeRoles=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL']);
-function principal(req:Request):AuthenticatedPrincipal|undefined{return (req as Request&{principal?:AuthenticatedPrincipal}).principal;}
-function requirePrincipal(req:Request,res:Response,action:Action):AuthenticatedPrincipal|null{const actor=principal(req);if(!actor){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}const explicit=Array.isArray(actor.permissions)&&(actor.permissions.includes('*')||actor.permissions.includes(action));const role=String(actor.role||'').toUpperCase();if(!explicit&&!(action==='VIEW_TELEMETRY'?readRoles:writeRoles).has(role)){res.status(403).json({error:'Forbidden'});return null;}return actor;}
+const TELEMETRY_PERM:Record<Action,string>={VIEW_TELEMETRY:'telemetry.read',INGEST_TELEMETRY:'telemetry.ingest',REVIEW_TELEMETRY:'telemetry.review'};
+const readRoles=['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL','READONLY'] as const;
+const writeRoles=['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL'] as const;
+function requirePrincipal(req:Request,res:Response,action:Action):AuthenticatedPrincipal|null{return requirePermission(req,res,TELEMETRY_PERM[action],action==='VIEW_TELEMETRY'?readRoles:writeRoles);}
 function exact(value:unknown,allowed:string[]):Record<string,unknown>{if(!value||typeof value!=='object'||Array.isArray(value))throw new TelemetryValidationError('Invalid telemetry request');const item=value as Record<string,unknown>;if(Object.keys(item).some(key=>!allowed.includes(key)))throw new TelemetryValidationError('Protected telemetry field');return item;}
 function send(res:Response,error:unknown):void{if(error instanceof TelemetryWebhookAuthenticationError){res.status(401).json({error:'Invalid telemetry webhook'});return;}if(error instanceof TelemetryWebhookReplayError){res.status(409).json({error:'Telemetry webhook replay'});return;}if(error instanceof TelemetryValidationError){res.status(400).json({error:'Invalid telemetry request'});return;}if(error instanceof TelemetryNotFoundError){res.status(404).json({error:'Not found'});return;}if(error instanceof TelemetryConflictError){res.status(409).json({error:'Telemetry conflict'});return;}console.error('AUTOERP_TELEMETRY_AUTHORITY_FAILURE',error instanceof Error?error.message:'Unknown telemetry failure');res.status(500).json({error:'Telemetry operation failed'});}
 export function registerTelemetryRoutes(app:Express):void{

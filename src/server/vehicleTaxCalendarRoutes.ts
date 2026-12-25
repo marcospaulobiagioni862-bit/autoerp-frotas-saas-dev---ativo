@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import type { AuthenticatedPrincipal } from './auth';
 import { VehicleTaxCalendarAuthority, VehicleTaxCalendarValidationError } from './vehicleTaxCalendarAuthority';
+import { requirePermission } from './permissionEnforcement';
 
 function principal(req: Request): AuthenticatedPrincipal | undefined {
   return (req as Request & { principal?: AuthenticatedPrincipal }).principal;
@@ -13,27 +14,11 @@ function requirePrincipal(req: Request, res: Response): AuthenticatedPrincipal |
 }
 
 function requireAdmin(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const actor = requirePrincipal(req, res);
-  if (!actor) return null;
-  const role = String(actor.role || '').toUpperCase();
-  const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-  if (role !== 'ADMIN' && !permissions.includes('*')) {
-    res.status(403).json({ error: 'FORBIDDEN' });
-    return null;
-  }
-  return actor;
+  return requirePermission(req, res, '*');
 }
 
 function requirePayableCreator(req: Request, res: Response): AuthenticatedPrincipal | null {
-  const actor = requirePrincipal(req, res);
-  if (!actor) return null;
-  const role = String(actor.role || '').toUpperCase();
-  const permissions = Array.isArray(actor.permissions) ? actor.permissions : [];
-  if (role !== 'ADMIN' && !permissions.includes('*') && !permissions.includes('PAYABLE_MUTATE') && !permissions.includes('PAYABLE_CREATE')) {
-    res.status(403).json({ error: 'FORBIDDEN' });
-    return null;
-  }
-  return actor;
+  return requirePermission(req, res, 'financial.payable.write');
 }
 
 function fail(res: Response, error: unknown): void {

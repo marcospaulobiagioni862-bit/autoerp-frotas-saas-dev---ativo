@@ -6,11 +6,12 @@ import {registerMaintenancePreventiveRoutes} from './maintenancePreventiveRoutes
 import {registerMaintenanceTimelineRoutes} from './maintenanceTimelineRoutes';
 import {registerMaintenanceTemplateVehicleRoutes} from './maintenanceTemplateVehicleRoutes';
 import {registerMaintenanceArchiveRoutes} from './maintenanceArchiveRoutes';
+import {requirePermission} from './permissionEnforcement';
 
 type Action='VIEW_MAINTENANCE'|'MUTATE_MAINTENANCE';
-const READ=new Set(['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL','READONLY']),WRITE=new Set(['ADMIN','MANAGER','OPERATIONAL']);
+const READ=['ADMIN','MANAGER','OPERATIONAL_MANAGER','FINANCIAL','FINANCIAL_MANAGER','OPERATIONAL','READONLY'] as const,WRITE=['ADMIN','MANAGER','OPERATIONAL_MANAGER','OPERATIONAL'] as const;
 const PROTECTED=new Set(['companyId','userId','userName','role','status','total','subtotalParts','subtotalServices','subtotalLabor','accountPayableId','createdBy','createdAt','updatedAt','openedAt','startedAt','completedAt','cancelledAt']);
-function actor(req:Request,res:Response,action:Action):AuthenticatedPrincipal|null{const p=(req as Request&{principal?:AuthenticatedPrincipal}).principal;if(!p){res.status(401).json({error:'Unauthorized: Authentication required'});return null;}const role=String(p.role||'').toUpperCase(),permissions=Array.isArray(p.permissions)?p.permissions:[],ok=permissions.includes('*')||permissions.includes(action)||(action==='VIEW_MAINTENANCE'?READ.has(role):WRITE.has(role));if(!ok){res.status(403).json({error:'Forbidden'});return null;}return p;}
+function actor(req:Request,res:Response,action:Action):AuthenticatedPrincipal|null{return requirePermission(req,res,action==='VIEW_MAINTENANCE'?'maintenance.read':'maintenance.write',action==='VIEW_MAINTENANCE'?READ:WRITE);}
 function reject(body:unknown){if(!body||typeof body!=='object'||Array.isArray(body))throw new MaintenanceValidationError('Invalid payload');for(const key of Object.keys(body as Record<string,unknown>))if(PROTECTED.has(key))throw new MaintenanceValidationError(`Protected field: ${key}`);}
 function text(v:unknown,max=1000):string{const s=typeof v==='string'?v.trim():'';if(!s||s.length>max)throw new MaintenanceValidationError('Invalid text');return s;}
 function opt(v:unknown,max=1000):string|undefined{if(v===undefined||v===null||v==='')return undefined;return text(String(v),max);}
