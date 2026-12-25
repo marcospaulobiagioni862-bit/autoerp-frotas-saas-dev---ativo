@@ -4,10 +4,12 @@ import { UnitOfWork } from '../db/uow';
 import { AuditAction } from '../types/enums';
 import type { AuthenticatedPrincipal } from './auth';
 
+export type MaintenanceRuleScopeType = 'GLOBAL' | 'CATEGORY';
+
 export interface MaintenanceAlertRule {
   id?:string;
   companyId:string;
-  scopeType:'GLOBAL'|'CATEGORY';
+  scopeType:MaintenanceRuleScopeType;
   scopeKey?:string;
   warningKm:number;
   urgentKm:number;
@@ -74,11 +76,33 @@ export async function findActiveGlobalMaintenanceRule(raw:any,companyId:string,t
   return row?mapRow(row):undefined;
 }
 
-export async function findActiveMaintenanceRule(raw:any,companyId:string,today:string,category?:string):Promise<MaintenanceAlertRule|undefined>{
+function normalizeScope(scopeTypeRaw:string,scopeKeyRaw?:string):{scopeType:MaintenanceRuleScopeType;scopeKey:string|null}{
+  const scopeType=String(scopeTypeRaw||'').trim().toUpperCase();
+  if(scopeType==='GLOBAL'){
+    if(scopeKeyRaw!==undefined&&String(scopeKeyRaw).trim()!==''&&String(scopeKeyRaw).trim().toUpperCase()!=='GLOBAL'){
+      throw new MaintenanceRuleValidationError('Global scope must not define scopeKey');
+    }
+    return{scopeType:'GLOBAL',scopeKey:null};
+  }
+  if(scopeType==='CATEGORY'){
+    const rawKey=String(scopeKeyRaw||'').trim();
+    if(!rawKey||rawKey.length>120)throw new MaintenanceRuleValidationError('Invalid category scopeKey');
+    const upper=rawKey.toUpperCase();
+    const scopeKey=(upper==='CARRO'||upper==='MOTO')?upper:rawKey;
+    return{scopeType:'CATEGORY',scopeKey};
+  }
+  throw new MaintenanceRuleValidationError('Unsupported maintenance rule scope');
+}
+
+export async function findActiveMaintenanceRule(raw:any,companyId:string,today:string,category?:string,vehicleType?:string):Promise<MaintenanceAlertRule|undefined>{
+  const candidates:string[]=[];
   const cat=category?.trim();
-  if(cat){
+  if(cat)candidates.push(cat);
+  const vt=vehicleType?.trim().toUpperCase();
+  if((vt==='CARRO'||vt==='MOTO')&&!candidates.includes(vt))candidates.push(vt);
+  for(const key of candidates){
     const row=rows(await raw.execute(sql`SELECT * FROM maintenance_rule_configs
-      WHERE company_id=${companyId} AND scope_type='CATEGORY' AND scope_key=${cat} AND active=true
+      WHERE company_id=${companyId} AND scope_type='CATEGORY' AND scope_key=${key} AND active=true
         AND effective_from<=${today} AND (effective_to IS NULL OR effective_to>=${today})
       ORDER BY effective_from DESC, updated_at DESC LIMIT 1`))[0];
     if(row)return mapRow(row);
@@ -87,29 +111,61 @@ export async function findActiveMaintenanceRule(raw:any,companyId:string,today:s
 }
 
 export class MaintenanceRuleAuthority {
-  static async getGlobal(companyId:string):Promise<MaintenanceAlertRule>{
+  static async list(companyId:string):Promise<MaintenanceAlertRule[]>{
     return UnitOfWork.run(companyId,async tx=>{
       const raw=tx.getRawTransaction?.();if(!raw)throw new Error('Maintenance rule persistence unavailable');
       const today=new Date().toISOString().slice(0,10);
-      const configured=await findActiveGlobalMaintenanceRule(raw,companyId,today);
-      return configured||{companyId,scopeType:'GLOBAL',...DEFAULT_GLOBAL_RULE,active:false,effectiveFrom:today,configured:false};
+      const persisted=rows(await raw.execute(sql`SELECT * FROM maintenance_rule_configs
+        WHERE company_id=${companyId} AND scope_type IN ('GLOBAL','CATEGORY')
+        ORDER BY CASE scope_type WHEN 'GLOBAL' THEN 0 ELSE 1 END, scope_key ASC NULLS FIRST`)).map(mapRow);
+      const globalRule=persisted.find(r=>r.scopeType==='GLOBAL')||{companyId,scopeType:'GLOBAL' as const,...DEFAULT_GLOBAL_RULE,active:false,effectiveFrom:today,configured:false};
+      const scoped=persisted.filter(r=>r.scopeType!=='GLOBAL');
+      return [globalRule,...scoped];
+    });
+  }
+
+  static async getGlobal(companyId:string):Promise<MaintenanceAlertRule>{
+    return MaintenanceRuleAuthority.getByScope(companyId,'GLOBAL');
+  }
+
+  static async getByScope(companyId:string,scopeTypeRaw:string,scopeKeyRaw?:string):Promise<MaintenanceAlertRule>{
+    const{scopeType,scopeKey}=normalizeScope(scopeTypeRaw,scopeKeyRaw);
+    return UnitOfWork.run(companyId,async tx=>{
+      const raw=tx.getRawTransaction?.();if(!raw)throw new Error('Maintenance rule persistence unavailable');
+      const today=new Date().toISOString().slice(0,10);
+      if(scopeType==='GLOBAL'){
+        const configured=await findActiveGlobalMaintenanceRule(raw,companyId,today);
+        return configured||{companyId,scopeType:'GLOBAL',...DEFAULT_GLOBAL_RULE,active:false,effectiveFrom:today,configured:false};
+      }
+      const row=rows(await raw.execute(sql`SELECT * FROM maintenance_rule_configs
+        WHERE company_id=${companyId} AND scope_type='CATEGORY' AND scope_key=${scopeKey}
+        ORDER BY effective_from DESC, updated_at DESC LIMIT 1`))[0];
+      return row?mapRow(row):{companyId,scopeType:'CATEGORY',scopeKey:scopeKey||undefined,...DEFAULT_GLOBAL_RULE,active:false,effectiveFrom:today,configured:false};
     });
   }
 
   static async updateGlobal(p:AuthenticatedPrincipal,input:UpdateGlobalMaintenanceRuleInput):Promise<MaintenanceAlertRule>{
+    return MaintenanceRuleAuthority.updateByScope(p,'GLOBAL',undefined,input);
+  }
+
+  static async updateByScope(p:AuthenticatedPrincipal,scopeTypeRaw:string,scopeKeyRaw:string|undefined,input:UpdateGlobalMaintenanceRuleInput):Promise<MaintenanceAlertRule>{
+    const{scopeType,scopeKey}=normalizeScope(scopeTypeRaw,scopeKeyRaw);
     const clean=validate(input);
     return UnitOfWork.run(p.companyId,async tx=>{
       const raw=tx.getRawTransaction?.();if(!raw)throw new Error('Maintenance rule persistence unavailable');
       const now=new Date().toISOString(),today=now.slice(0,10);
-      const beforeRow=rows(await raw.execute(sql`SELECT * FROM maintenance_rule_configs
-        WHERE company_id=${p.companyId} AND scope_type='GLOBAL' AND scope_key IS NULL FOR UPDATE`))[0];
+      const beforeRow=scopeKey===null
+        ?rows(await raw.execute(sql`SELECT * FROM maintenance_rule_configs
+          WHERE company_id=${p.companyId} AND scope_type=${scopeType} AND scope_key IS NULL FOR UPDATE`))[0]
+        :rows(await raw.execute(sql`SELECT * FROM maintenance_rule_configs
+          WHERE company_id=${p.companyId} AND scope_type=${scopeType} AND scope_key=${scopeKey} FOR UPDATE`))[0];
       const before=beforeRow?mapRow(beforeRow):undefined;
       const id=before?.id||randomUUID();
       const savedRow=rows(await raw.execute(sql`INSERT INTO maintenance_rule_configs(
         id,company_id,scope_type,scope_key,warning_km,urgent_km,warning_days,urgent_days,tolerance_km,tolerance_days,
         active,effective_from,created_by,updated_by,created_at,updated_at
       ) VALUES(
-        ${id},${p.companyId},'GLOBAL',NULL,${clean.warningKm},${clean.urgentKm},${clean.warningDays},${clean.urgentDays},
+        ${id},${p.companyId},${scopeType},${scopeKey},${clean.warningKm},${clean.urgentKm},${clean.warningDays},${clean.urgentDays},
         ${clean.toleranceKm},${clean.toleranceDays},${clean.active===undefined?true:Boolean(clean.active)},${today},
         ${p.userId},${p.userId},${now},${now}
       ) ON CONFLICT(company_id,scope_type,(COALESCE(scope_key,''))) DO UPDATE SET

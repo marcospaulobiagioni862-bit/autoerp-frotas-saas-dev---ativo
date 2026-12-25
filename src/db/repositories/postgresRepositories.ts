@@ -107,6 +107,7 @@ export class PostgresVehicleRepository {
       nextMaintenanceKm: row.nextMaintenanceKm == null ? undefined : Number(row.nextMaintenanceKm),
       fuelType: row.fuelType || 'Flex',
       category: row.category || 'Padrão',
+      vehicleType: ((row.vehicleType || row.vehicle_type) === 'MOTO' ? 'MOTO' : 'CARRO') as Vehicle['vehicleType'],
       acquisitionValue: Number(row.acquisitionValue || 0),
       currentValue: Number(row.currentValue || 0),
       rentalValueBase: Number(row.rentalValueBase || 0),
@@ -196,6 +197,7 @@ export class PostgresVehicleRepository {
       nextMaintenanceKm: item.nextMaintenanceKm ?? null,
       fuelType: item.fuelType,
       category: item.category,
+      vehicleType: item.vehicleType === 'MOTO' ? 'MOTO' : 'CARRO',
       acquisitionValue: String(item.acquisitionValue),
       currentValue: String(item.currentValue),
       rentalValueBase: String(item.rentalValueBase),
@@ -236,6 +238,7 @@ export class PostgresVehicleRepository {
     if (item.nextMaintenanceKm !== undefined) values.nextMaintenanceKm = item.nextMaintenanceKm;
     if (item.fuelType !== undefined) values.fuelType = item.fuelType;
     if (item.category !== undefined) values.category = item.category;
+    if (item.vehicleType !== undefined) values.vehicleType = item.vehicleType === 'MOTO' ? 'MOTO' : 'CARRO';
     if (item.acquisitionValue !== undefined) values.acquisitionValue = String(item.acquisitionValue);
     if (item.currentValue !== undefined) values.currentValue = String(item.currentValue);
     if (item.rentalValueBase !== undefined) values.rentalValueBase = String(item.rentalValueBase);

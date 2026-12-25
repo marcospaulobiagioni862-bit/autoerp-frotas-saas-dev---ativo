@@ -1,4 +1,4 @@
-import { VehicleStatus } from '../enums';
+import { VehicleStatus, type VehicleType } from '../enums';
 
 export interface Vehicle {
   id: string; // UUID
@@ -17,6 +17,7 @@ export interface Vehicle {
   nextMaintenanceKm?: number;
   fuelType: string;
   category: string;
+  vehicleType?: VehicleType;
   acquisitionValue: number;
   currentValue: number;
   rentalValueBase: number;

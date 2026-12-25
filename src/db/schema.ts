@@ -80,6 +80,7 @@ export const vehicles = pgTable('vehicles', {
   nextMaintenanceKm: integer('next_maintenance_km'),
   fuelType: text('fuel_type').notNull().default('Flex'),
   category: text('category').notNull().default('Padrão'),
+  vehicleType: text('vehicle_type').notNull().default('CARRO'),
   acquisitionValue: numeric('acquisition_value', { precision: 12, scale: 2 }).notNull().default('0'),
   currentValue: numeric('current_value', { precision: 12, scale: 2 }).notNull().default('0'),
   rentalValueBase: numeric('rental_value_base', { precision: 12, scale: 2 }).notNull().default('0'),

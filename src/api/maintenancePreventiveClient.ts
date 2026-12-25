@@ -1,7 +1,7 @@
 import type { MaintenancePlan, MaintenancePlanPriority, MaintenancePlanStatus, MaintenanceProjectedStatus, MaintenanceDueStage, OilChangeRecord, TireRecord, TireStatus } from '../types/entities';
 import type { CreateMaintenancePlanInput, CreateOilChangeInput, CreateTireInput, RotateTireInput, UpdateMaintenancePlanInput, UpdateTireInput, RemoveTireInput } from '../server/maintenancePreventiveAuthority';
 import type { CreateMaintenancePlanTemplateInput, MaintenancePlanTemplate, UpdateMaintenancePlanTemplateInput } from '../server/maintenancePlanTemplateAuthority';
-import type { MaintenanceAlertRule, UpdateGlobalMaintenanceRuleInput } from '../server/maintenanceRuleAuthority';
+import type { MaintenanceAlertRule, MaintenanceRuleScopeType, UpdateGlobalMaintenanceRuleInput } from '../server/maintenanceRuleAuthority';
 
 type R=Record<string,unknown>;
 const rec=(v:unknown):R=>{if(!v||typeof v!=='object'||Array.isArray(v))throw new Error('Invalid preventive maintenance API response');return v as R;};
@@ -28,7 +28,15 @@ const json=(method:string,body:unknown):RequestInit=>({method,headers:{'content-
 const list=<T>(p:R,f:(v:unknown)=>T):T[]=>{if(!Array.isArray(p.items))throw new Error('Invalid list response');return p.items.map(f);};
 const q=(vehicleId?:string)=>vehicleId?`?vehicleId=${encodeURIComponent(vehicleId)}`:'';
 
+function scopePath(scopeType:MaintenanceRuleScopeType,scopeKey?:string):string{
+  if(scopeType==='GLOBAL')return '/api/maintenance/rules/GLOBAL';
+  return `/api/maintenance/rules/${encodeURIComponent(scopeType)}/${encodeURIComponent(scopeKey||'')}`;
+}
+
 export class MaintenancePreventiveClient{
+  static async listRules(){return list(await request('/api/maintenance/rules'),rule);}
+  static async getScopedRule(scopeType:MaintenanceRuleScopeType,scopeKey?:string){return rule((await request(scopePath(scopeType,scopeKey))).item);}
+  static async updateScopedRule(scopeType:MaintenanceRuleScopeType,scopeKey:string|undefined,input:UpdateGlobalMaintenanceRuleInput){return rule((await request(scopePath(scopeType,scopeKey),json('PUT',input))).item);}
   static async getGlobalRule(){return rule((await request('/api/maintenance/rules/global')).item);}
   static async updateGlobalRule(input:UpdateGlobalMaintenanceRuleInput){return rule((await request('/api/maintenance/rules/global',json('PUT',input))).item);}
   static async listTemplates(){return list(await request('/api/maintenance/templates'),template);}

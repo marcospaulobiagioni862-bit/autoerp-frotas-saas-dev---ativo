@@ -1,7 +1,7 @@
 import { markBusinessError } from './apiErrorPresentation';
 import type { Vehicle, KmRecord, VehicleOwnershipHistory } from '../types/entities';
 import type { VehicleDetailedSummary } from '../domain/services/VehicleLegacyDetailsBridge';
-import { VehicleStatus } from '../types/enums';
+import { VehicleStatus, type VehicleType } from '../types/enums';
 import { cachedRead, invalidateCache } from './requestCache';
 
 export class VehicleApiError extends Error {
@@ -66,6 +66,7 @@ export interface VehicleUpdateInput {
   nextMaintenanceKm?: number;
   fuelType?: string;
   category?: string;
+  vehicleType?: VehicleType;
   acquisitionValue?: number;
   currentValue?: number;
   rentalValueBase?: number;

@@ -3,7 +3,7 @@ import type { Express, Request, Response } from 'express';
 import { UnitOfWork } from '../db/uow';
 import { recordVehicleKm, VehicleKmError } from './vehicleKmAuthority';
 import { canManuallyTransitionVehicleStatus } from '../domain/fleet/vehicleStatusPolicy';
-import { AuditAction, VEHICLE_CATEGORIES, VehicleStatus } from '../types/enums';
+import { AuditAction, VEHICLE_CATEGORIES, VEHICLE_TYPES, VehicleStatus, type VehicleType } from '../types/enums';
 import type { Vehicle } from '../types/entities';
 import type { AuthenticatedPrincipal } from './auth';
 import { registerDriverRoutes } from './driverRoutes';
@@ -38,6 +38,7 @@ const VEHICLE_PERMISSION_MAP: Record<VehicleAction, string> = {
   DELETE_VEHICLE: 'vehicles.delete',
 };
 const VEHICLE_CATEGORY_VALUES = new Set<string>(VEHICLE_CATEGORIES);
+const VEHICLE_TYPE_VALUES = new Set<string>(VEHICLE_TYPES);
 
 class VehicleValidationError extends Error {}
 class VehicleConflictError extends Error {}
@@ -68,6 +69,15 @@ function normalizeVehicleCategory(value: unknown, fallback = 'Hatch / Sedan Comp
   const category = optionalText(value) || fallback;
   if (!VEHICLE_CATEGORY_VALUES.has(category)) throw new VehicleValidationError('Invalid vehicle category');
   return category;
+}
+
+function normalizeVehicleType(value: unknown, fallbackCategory?: string): VehicleType {
+  if (value === undefined || value === null || value === '') {
+    return String(fallbackCategory || '').toLowerCase().includes('moto') ? 'MOTO' : 'CARRO';
+  }
+  const clean = String(value).trim().toUpperCase();
+  if (!VEHICLE_TYPE_VALUES.has(clean)) throw new VehicleValidationError('Invalid vehicle type');
+  return clean as VehicleType;
 }
 
 function requiredNonNegative(value: unknown, field: string): number {
@@ -325,6 +335,7 @@ export function registerVehicleRoutes(app: Express): void {
       const yearFabrication = requiredVehicleYear(req.body?.yearFabrication, 'yearFabrication');
       const yearModel = requiredVehicleYear(req.body?.yearModel, 'yearModel');
       const category = normalizeVehicleCategory(requiredText(req.body?.category, 'category'));
+      const vehicleType = normalizeVehicleType(req.body?.vehicleType, category);
       const ownerType = normalizeOwnerType(req.body?.ownerType);
       const ownerName = optionalText(req.body?.ownerName);
       const ownerDocument = normalizeOwnerDocument(req.body?.ownerDocument);
@@ -358,6 +369,7 @@ export function registerVehicleRoutes(app: Express): void {
           nextMaintenanceKm,
           fuelType,
           category,
+          vehicleType,
           acquisitionValue,
           currentValue,
           rentalValueBase,
@@ -427,6 +439,7 @@ export function registerVehicleRoutes(app: Express): void {
         if (req.body?.chassis !== undefined) { const chassis = normalizeVehicleIdentity(requiredText(req.body.chassis, 'chassis')); if (!chassis) throw new VehicleValidationError('Invalid chassis'); const duplicate = await findVehicleIdentityConflict(txContext, principal.companyId, existing.plate, existing.renavam, chassis, existing.id); if (duplicate) throw new VehicleConflictError(vehicleIdentityConflictMessage(duplicate)); changes.chassis = chassis; }
         if (req.body?.fuelType !== undefined) changes.fuelType = requiredText(req.body.fuelType, 'fuelType');
         if (req.body?.category !== undefined) changes.category = normalizeVehicleCategory(requiredText(req.body.category, 'category'));
+        if (req.body?.vehicleType !== undefined) changes.vehicleType = normalizeVehicleType(req.body.vehicleType);
         if (req.body?.notes !== undefined) changes.notes = optionalText(req.body.notes) || '';
         if (req.body?.yearFabrication !== undefined) changes.yearFabrication = requiredVehicleYear(req.body.yearFabrication, 'yearFabrication');
         if (req.body?.yearModel !== undefined) changes.yearModel = requiredVehicleYear(req.body.yearModel, 'yearModel');

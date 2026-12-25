@@ -3,7 +3,7 @@ import { requestGuardedClose, UNSAVED_CHANGES_MESSAGE } from '../../app/unsavedC
 import { useLocalFormDraft } from '../../hooks/useLocalFormDraft';
 import React, { useState, useEffect, useRef } from 'react';
 import { Vehicle } from '../../types/entities';
-import { VEHICLE_CATEGORIES } from '../../types/enums';
+import { VEHICLE_CATEGORIES, VEHICLE_TYPES, VEHICLE_TYPE_LABELS, type VehicleType } from '../../types/enums';
 import { VehicleClient, type VehicleUpdateInput } from '../../api/vehicleClient';
 import { CompanyProfileClient, type CompanyProfile } from '../../api/companyProfileClient';
 import { ModalContainer } from '../ui/ModalContainer';
@@ -37,6 +37,7 @@ interface VehicleFormData {
  nextMaintenanceKm?: NumericField;
  fuelType: string;
  category: string;
+ vehicleType: VehicleType;
  acquisitionValue: NumericField;
  currentValue: NumericField;
  rentalValueBase: NumericField;
@@ -71,6 +72,7 @@ const emptyVehicleForm = (): VehicleFormData => ({
  nextMaintenanceKm: '',
  fuelType: '',
  category: '',
+ vehicleType: 'CARRO',
  acquisitionValue: '',
  currentValue: '',
  rentalValueBase: '',
@@ -151,6 +153,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
  nextMaintenanceKm: vehicleToEdit.nextMaintenanceKm || vehicleToEdit.currentKm + 10000,
  fuelType: vehicleToEdit.fuelType,
  category: vehicleToEdit.category,
+ vehicleType: vehicleToEdit.vehicleType || (vehicleToEdit.category.toLowerCase().includes('moto') ? 'MOTO' : 'CARRO'),
  acquisitionValue: vehicleToEdit.acquisitionValue,
  currentValue: vehicleToEdit.currentValue,
  rentalValueBase: vehicleToEdit.rentalValueBase,
@@ -194,6 +197,9 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
  // PH-072. Pedido do Marcos: ao marcar "Proprio da Empresa" os dados da empresa
  // entram sozinhos, sem clique. Trocando para outro titular, limpam — senao o
  // CNPJ da empresa fica preso num veiculo de terceiro, que e pior que o campo vazio.
+ if (field === 'category') {
+ next.vehicleType = String(value || '').toLowerCase().includes('moto') ? 'MOTO' : 'CARRO';
+ }
  if (field === 'ownerType') {
  if (value === 'COMPANY') {
  next.ownerName = companyProfile?.name || companyProfile?.tradeName || '';
@@ -240,6 +246,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
  if ((maintenanceKm ?? 0) !== originalMaintenanceKm) changes.nextMaintenanceKm = maintenanceKm ?? 0;
  if (cleanText(formData.fuelType) !== cleanText(existing.fuelType)) changes.fuelType = cleanText(formData.fuelType);
  if (cleanText(formData.category) !== cleanText(existing.category)) changes.category = cleanText(formData.category);
+ if (formData.vehicleType !== (existing.vehicleType || 'CARRO')) changes.vehicleType = formData.vehicleType;
  if (formData.acquisitionValue !== '' && formData.acquisitionValue !== existing.acquisitionValue) changes.acquisitionValue = formData.acquisitionValue;
  if (formData.currentValue !== '' && formData.currentValue !== existing.currentValue) changes.currentValue = formData.currentValue;
  if (formData.rentalValueBase !== '' && formData.rentalValueBase !== existing.rentalValueBase) changes.rentalValueBase = formData.rentalValueBase;
@@ -287,6 +294,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
  nextMaintenanceKm: optionalNumber(formData.nextMaintenanceKm),
  fuelType: cleanText(formData.fuelType),
  category: cleanText(formData.category),
+ vehicleType: formData.vehicleType,
  acquisitionValue: requiredNumber(formData.acquisitionValue, 'o valor de aquisição'),
  currentValue: requiredNumber(formData.currentValue, 'o valor comercial atual'),
  rentalValueBase: requiredNumber(formData.rentalValueBase, 'o valor do aluguel semanal'),
@@ -369,7 +377,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
  />
  </div>
 
- <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+ <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
  <Input
  label="KM Atual *"
  type="number"
@@ -380,6 +388,13 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
  helperText={vehicleToEdit ? 'Use “Registrar KM” para alterar o odômetro.' : 'Leitura inicial do veículo.'}
  />
  <Input label="Próx. Manutenção (KM)" type="number" value={formData.nextMaintenanceKm ?? ''} onChange={(e) => handleNumericChange('nextMaintenanceKm', e.target.value)} />
+ <Select
+ label="Tipo de Veículo *"
+ required
+ value={formData.vehicleType}
+ onChange={(e) => handleChange('vehicleType', e.target.value as VehicleType)}
+ options={VEHICLE_TYPES.map((type) => ({ value: type, label: VEHICLE_TYPE_LABELS[type] }))}
+ />
  <Select
  label="Categoria *"
  required

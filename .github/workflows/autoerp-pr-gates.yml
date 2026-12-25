@@ -1054,6 +1054,7 @@ jobs:
           npx tsx src/server/__tests__/vehicleKmAuthorityIntegration.ts
           npx tsx src/server/__tests__/vehicleKmAuditRegression.ts
           npm run test:maintenance-client
+          npm run test:maintenance-category-rule
           npx tsx src/domain/fleet/__tests__/vehicleStatusPolicyTestRunner.ts
           npx tsx src/components/fleet/__tests__/vehicleDetailsPresentationTestRunner.ts
           npx tsx src/domain/documents/__tests__/documentPolicyTestRunner.ts

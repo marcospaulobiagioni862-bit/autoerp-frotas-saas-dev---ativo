@@ -61,6 +61,18 @@ try{
   mock({item:{...baseRule,scopeType:'CATEGORY',scopeKey:'MOTORCYCLE'}});
   const categoryRule=await MaintenancePreventiveClient.getGlobalRule();
   if(categoryRule.scopeType!=='CATEGORY'||categoryRule.scopeKey!=='MOTORCYCLE')throw new Error('CATEGORY scopeType was not preserved');
+
+  mock({items:[baseRule,{...baseRule,id:'rule-moto',scopeType:'CATEGORY',scopeKey:'MOTO',warningKm:300,urgentKm:100}]});
+  const scopedList=await MaintenancePreventiveClient.listRules();
+  if(scopedList.length!==2||scopedList[1].scopeKey!=='MOTO'||scopedList[1].warningKm!==300)throw new Error('listRules did not preserve CATEGORY rules');
+
+  mock({item:{...baseRule,id:'rule-moto',scopeType:'CATEGORY',scopeKey:'MOTO',warningKm:300,urgentKm:100}});
+  const motoRule=await MaintenancePreventiveClient.getScopedRule('CATEGORY','MOTO');
+  if(motoRule.scopeKey!=='MOTO'||motoRule.warningKm!==300||motoRule.urgentKm!==100)throw new Error('getScopedRule did not preserve MOTO rule');
+
+  mock({item:{...baseRule,id:'rule-moto',scopeType:'CATEGORY',scopeKey:'MOTO',warningKm:250,urgentKm:80}});
+  const updatedMotoRule=await MaintenancePreventiveClient.updateScopedRule('CATEGORY','MOTO',{warningKm:250,urgentKm:80,warningDays:10,urgentDays:3,toleranceKm:0,toleranceDays:0,active:true});
+  if(updatedMotoRule.warningKm!==250||updatedMotoRule.urgentKm!==80)throw new Error('updateScopedRule did not return updated MOTO rule');
   for(const rejectedScope of ['MODEL','MAINTENANCE_TYPE','VEHICLE']){
     mock({item:{...baseRule,scopeType:rejectedScope}});
     let accepted=false;
