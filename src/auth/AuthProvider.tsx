@@ -25,17 +25,24 @@ function isViteDevelopmentRuntime(): boolean {
   return viteImportMeta.env?.DEV === true;
 }
 
+export function createClearSessionHandler(onCleared: () => void): () => void {
+  return () => {
+    invalidateAllCache();
+    onCleared();
+  };
+}
+
 export async function executeLogout(
   client: { logout: () => Promise<void> },
   onCleared: () => void,
 ): Promise<void> {
   if (!confirmDiscardUnsavedChanges()) return;
   clearAllUnsavedChanges();
+  const clearSession = createClearSessionHandler(onCleared);
   try {
     await client.logout();
   } finally {
-    invalidateAllCache();
-    onCleared();
+    clearSession();
   }
 }
 
@@ -88,6 +95,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return result;
   }, [client]);
 
+  const clearSession = useMemo(
+    () => createClearSessionHandler(() => setUser(null)),
+    []
+  );
+
   const logout = useCallback(async () => {
     await executeLogout(client, () => setUser(null));
   }, [client]);
@@ -100,7 +112,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const originalFetch = globalThis.fetch;
     const sessionAwareFetch = createSessionAwareFetch(
       originalFetch.bind(globalThis),
-      () => setUser(null)
+      clearSession
     ) as typeof globalThis.fetch;
 
     globalThis.fetch = sessionAwareFetch;
@@ -109,7 +121,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         globalThis.fetch = originalFetch;
       }
     };
-  }, [embeddedDevelopmentUser, user?.userId]);
+  }, [embeddedDevelopmentUser, user?.userId, clearSession]);
 
   if (isRestoring) {
     return (
