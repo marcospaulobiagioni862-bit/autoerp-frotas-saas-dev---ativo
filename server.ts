@@ -5,7 +5,6 @@ import { UnitOfWork } from './src/db/uow';
 import { AuditAction } from './src/types/enums';
 import { hasDriverHealthPermission } from './src/shared/security/driverHealthAuthorization';
 import { registerVehicleRoutes } from './src/server/vehicleRoutes';
-import { registerVehicleTaxRoutes } from './src/server/vehicleTaxRoutes';
 import { registerPublicContractRoutes } from './src/server/contractRoutes';
 import { registerPublicDriverFormRoutes } from './src/server/driverFormTokenRoutes';
 import { requestCorrelationMiddleware } from './src/server/requestCorrelation';
@@ -733,7 +732,6 @@ async function startServer() {
   });
 
   registerVehicleRoutes(app);
-  registerVehicleTaxRoutes(app);
   registerOpsHealthRoutes(app);
 
   registerFinanceRoutes(app);
